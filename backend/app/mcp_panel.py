@@ -4,8 +4,10 @@ Over stdio it is started by assistant.run_claude for one answer: PANEL_API + PAN
 (short-lived session of the user who wrote), PANEL_ACTIONS (file where created entries and proposed changes
 are recorded for the Undo / Yes buttons), PANEL_TODAY. The sandbox container reaches the same tools over HTTP
 (routers/assistant.py), with the same values set per run in RUN. Standard library only; every tool is a
-request to the panel API, so the API's own permission rules apply. Changes to existing entries are never
-made here: they are only proposed and the user confirms them.
+request to the panel API, so the API's own permission rules apply. In the assistant, changes to existing
+entries are never made here: they are only proposed and the user confirms them. Over /api/team/mcp with an
+API key (routers/mcp.py) the run carries PANEL_KEY and the tools of the key's scope; there update_job changes
+job applications directly, because nobody is there to press Yes.
 """
 
 import contextvars
@@ -19,15 +21,17 @@ import urllib.request
 from datetime import date, timedelta
 from typing import Any
 
+from .constants import API_KEY_SCOPE_JOBS, JOB_STATUSES, JOB_VIA_CLAUDE, SALARY_PERIODS, WORK_FORMATS
+
 PROTOCOL = "2025-06-18"
 DATE = {"type": "string", "description": "YYYY-MM-DD"}
 TIME = {"type": "string", "description": "HH:MM (24 h)"}
 CURRENCY = {"type": "string", "enum": ["EUR", "UAH", "USD"]}
 # Entries that may be changed or deleted after the user's confirmation
-CHANGEABLE = re.compile(r"^/(expenses|income|events|alarms|cards|clients|projects|client-log|study/works)/\d+$")
+CHANGEABLE = re.compile(r"^/(expenses|income|events|alarms|cards|clients|projects|client-log|study/works|jobs)/\d+$")
 
 
-# One run over HTTP: {"PANEL_API", "PANEL_COOKIE", "PANEL_TOKEN", "PANEL_TODAY", "actions": list}; stdio uses the environment
+# One run over HTTP: {"PANEL_API", "PANEL_COOKIE", "PANEL_TOKEN" | "PANEL_KEY", "PANEL_TODAY", "actions": list, "tools"?}; stdio uses the environment
 RUN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("panel_run", default=None)
 
 
@@ -37,20 +41,27 @@ def conf(key: str) -> str | None:
 
 
 # ===== HTTP to the panel API =====
+ERROR_DETAIL_CHARS = 2000
+
+
+def auth_headers() -> dict:
+    api_key = conf("PANEL_KEY")
+    if api_key:
+        return {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    return {"Content-Type": "application/json", "Cookie": f"{conf('PANEL_COOKIE') or 'duo_session'}={conf('PANEL_TOKEN') or ''}"}
+
+
 def api(method: str, path: str, body: dict | None = None, query: dict | None = None) -> Any:
     url = f"{(conf('PANEL_API') or '').rstrip('/')}/api/team{path}"
     if query:
         url += "?" + urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
-    req = urllib.request.Request(
-        url, method=method, data=json.dumps(body).encode() if body is not None else None,
-        headers={"Content-Type": "application/json", "Cookie": f"{conf('PANEL_COOKIE') or 'duo_session'}={conf('PANEL_TOKEN') or ''}"},
-    )
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None, headers=auth_headers())
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             raw = r.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:500]
+        detail = e.read().decode("utf-8", "replace")[:ERROR_DETAIL_CHARS]
         raise ToolError(f"panel API {e.code}: {detail}") from None
     except OSError as e:  # API not reachable, timeout
         raise ToolError(f"panel API not reachable: {e}") from None
@@ -209,16 +220,59 @@ def list_users(_: dict) -> list:
     return [pick(u, "id", "username", "name") for u in api("GET", "/users") or []]
 
 
+JOB_FIELDS = ("position", "company", "url", "location", "work_format", "salary_min", "salary_max", "currency", "salary_period",
+              "source", "status", "applied_on", "cv_id", "contact", "note")
+JOB_SUMMARY_FIELDS = ("id", "company", "position", "status", "applied_on", "url", "work_format", "location", "salary_min", "salary_max",
+                      "currency", "salary_period", "source", "cv_id")
+CV_SUMMARY_FIELDS = ("id", "name", "filename", "note", "sent", "interviews", "offers", "rejected")
+
+
+def list_jobs(a: dict) -> dict:
+    query = (a.get("search") or "").casefold()
+    rows = [r for r in api("GET", "/jobs") or []
+            if (not a.get("status") or r["status"] == a["status"]) and (not query or query in f"{r['company']} {r['position']} {r['location']}".casefold())]
+    return {"count": len(rows), "companies": sorted({r["company"] for r in rows}, key=str.casefold), "jobs": [pick(r, *JOB_SUMMARY_FIELDS) for r in rows]}
+
+
+def list_cvs(_: dict) -> list:
+    return [pick(cv, *CV_SUMMARY_FIELDS) for cv in api("GET", "/jobs/cvs") or []]
+
+
+def check_job(a: dict) -> dict:
+    found = (api("GET", "/jobs/check", query={"company": a["company"], "url": a.get("url") or ""}) or {}).get("matches") or []
+    matches = [pick(r, *JOB_SUMMARY_FIELDS) for r in found]
+    return {"already_in_table": bool(matches), "matches": matches}
+
+
+def add_job(a: dict) -> dict:
+    body = {**pick(a, *JOB_FIELDS, "allow_duplicate"), "via": JOB_VIA_CLAUDE}
+    return created(api("POST", "/jobs", body), "/jobs", f"{a['company']} · {a['position']}")
+
+
+def update_job(a: dict) -> dict:
+    return api("PATCH", f"/jobs/{a['job_id']}", {k: a[k] for k in JOB_FIELDS if k in a})
+
+
 def propose_change(a: dict) -> str:
     method, path = a["method"].upper(), a["path"]
     if method not in ("PATCH", "DELETE") or not CHANGEABLE.match(path):
-        raise ToolError("only PATCH or DELETE of /expenses, /income, /events, /alarms, /cards, /clients, /projects, /client-log, /study/works/<id>")
+        raise ToolError("only PATCH or DELETE of /expenses, /income, /events, /alarms, /cards, /clients, /projects, /client-log, /study/works, /jobs/<id>")
     record({"label": a["label"][:80], "kind": "confirm", "method": method, "path": path, **({"body": a["body"]} if method == "PATCH" and a.get("body") else {})})
     return "Proposed. The user sees a Yes / No button; it is NOT done until they press Yes. Tell them what you proposed."
 
 
 def obj(props: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+JOB_PROPERTIES = {
+    "position": {"type": "string"}, "company": {"type": "string"}, "url": {"type": "string", "description": "Link to the vacancy"},
+    "location": {"type": "string"}, "work_format": {"type": "string", "enum": ["", *WORK_FORMATS]},
+    "salary_min": {"type": "number"}, "salary_max": {"type": "number"}, "currency": {"type": "string", "description": "EUR, USD, CZK, UAH…"},
+    "salary_period": {"type": "string", "enum": list(SALARY_PERIODS)}, "source": {"type": "string", "description": "LinkedIn, Djinni, profesia.sk…"},
+    "status": {"type": "string", "enum": list(JOB_STATUSES)}, "applied_on": DATE, "contact": {"type": "string"}, "note": {"type": "string"},
+    "cv_id": {"type": "integer", "description": "id from list_cvs of the CV sent with this application"},
+}
 
 
 TOOLS = {
@@ -255,10 +309,36 @@ TOOLS = {
     "list_clients": (list_clients, "Clients, optionally filtered by name, company or tag.", obj({"search": {"type": "string"}}, [])),
     "get_client": (get_client, "One client with projects, contact history, invoices, tasks and meetings.", obj({"client_id": {"type": "integer"}}, ["client_id"])),
     "list_users": (list_users, "Panel users (for assigning tasks).", obj({}, [])),
+    "list_jobs": (list_jobs, "Job applications in the table: every company and vacancy already applied to. Call it first and never apply to a company from this list again.",
+                  obj({"status": {"type": "string", "enum": list(JOB_STATUSES)}, "search": {"type": "string"}}, [])),
+    "list_cvs": (list_cvs, "The user's CVs (id, name, file) with results: how many applications each was sent with and how many led to an interview or offer. "
+                 "Pass the id of the CV you send as cv_id to add_job.", obj({}, [])),
+    "check_job": (check_job, "Check one company (and the vacancy link) before applying: already_in_table = true means skip it.",
+                  obj({"company": {"type": "string"}, "url": {"type": "string"}}, ["company"])),
+    "add_job": (add_job, "Add a job application to the table right after applying (status applied) or when saving a vacancy for later (status found). "
+                "Refused when the company is already in the table unless allow_duplicate is true.",
+                obj({**JOB_PROPERTIES, "allow_duplicate": {"type": "boolean"}}, ["position", "company"])),
+    "update_job": (update_job, "Change a job application by id, e.g. status interview, offer or rejected, or a note.",
+                   obj({"job_id": {"type": "integer"}, **JOB_PROPERTIES}, ["job_id"])),
     "propose_change": (propose_change, "Propose changing (PATCH with body) or deleting (DELETE) an existing entry, e.g. path /events/12. The user must confirm.",
                        obj({"method": {"type": "string", "enum": ["PATCH", "DELETE"]}, "path": {"type": "string"}, "body": {"type": "object"},
                             "label": {"type": "string", "description": "What changes, for the confirm button"}}, ["method", "path", "label"])),
 }
+
+JOB_TOOLS = frozenset({"list_jobs", "list_cvs", "check_job", "add_job", "update_job"})
+API_KEY_ONLY_TOOLS = frozenset({"update_job"})
+CONFIRMED_IN_PANEL_TOOLS = frozenset({"propose_change"})
+
+
+def tools_for_api_key(scope: str) -> frozenset[str]:
+    return JOB_TOOLS if scope == API_KEY_SCOPE_JOBS else frozenset(TOOLS) - CONFIRMED_IN_PANEL_TOOLS
+
+
+def allowed_tools() -> frozenset[str]:
+    run = RUN.get()
+    if run is not None and run.get("tools") is not None:
+        return run["tools"]
+    return frozenset(TOOLS) - API_KEY_ONLY_TOOLS
 
 
 # ===== JSON-RPC over stdio =====
@@ -270,10 +350,11 @@ def handle(msg: dict) -> dict | None:
         result = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion") or PROTOCOL,
                   "capabilities": {"tools": {}}, "serverInfo": {"name": "panel", "version": "1.0"}}
     elif method == "tools/list":
-        result = {"tools": [{"name": n, "description": d, "inputSchema": s} for n, (_, d, s) in TOOLS.items()]}
+        allowed = allowed_tools()
+        result = {"tools": [{"name": n, "description": d, "inputSchema": s} for n, (_, d, s) in TOOLS.items() if n in allowed]}
     elif method == "tools/call":
         params = msg.get("params") or {}
-        tool = TOOLS.get(params.get("name"))
+        tool = TOOLS.get(params.get("name")) if params.get("name") in allowed_tools() else None
         if tool is None:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {params.get('name')}"}}
         try:

@@ -24,6 +24,7 @@ const nav = computed(() => [
   { to: localePath('/panel/calendar'), icon: 'calendar', label: p.value.nav.calendar },
   { to: localePath('/panel/study'), icon: 'study', label: p.value.nav.study },
   { to: localePath('/panel/clients'), icon: 'briefcase', label: p.value.nav.clients },
+  { to: localePath('/panel/jobs'), icon: 'search', label: p.value.nav.jobs },
   { to: localePath('/panel/time'), icon: 'clock', label: p.value.nav.time },
   { to: localePath('/panel/alarms'), icon: 'alarm', label: p.value.nav.alarms },
   { to: localePath('/panel/expenses'), icon: 'wallet', label: p.value.nav.expenses },

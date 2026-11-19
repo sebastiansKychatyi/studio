@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response
@@ -8,11 +9,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import settings
+from .constants import API_KEY_PREFIX, API_KEY_SCOPE_FULL, JOBS_PATH
 from .db import get_db
-from .models import Session, User
+from .models import ApiKey, Session, User
+from .sync import as_utc
 
 # Used to keep login timing equal for unknown usernames
 _DUMMY_HASH = bcrypt.hashpw(b"dummy", bcrypt.gensalt()).decode()
+API_KEY_TOUCH_EVERY = timedelta(minutes=1)
+API_KEY_HINT_LENGTH = 8
 
 
 def hash_password(password: str) -> str:
@@ -59,13 +64,64 @@ async def destroy_session(db: AsyncSession, request: Request, response: Response
     response.delete_cookie(settings.cookie_name, path="/")
 
 
-async def optional_user(request: Request, db: AsyncSession = Depends(get_db)) -> User | None:
-    token = request.cookies.get(settings.cookie_name)
+async def _session_owner(db: AsyncSession, token: str | None) -> User | None:
     if not token:
         return None
     return await db.scalar(
         select(User).join(Session, Session.user_id == User.id).where(Session.token_hash == _sha(token), Session.expires_at > _now())
     )
+
+
+class IssuedApiKey(NamedTuple):
+    token: str
+    token_hash: str
+    hint: str
+
+
+def issue_api_key() -> IssuedApiKey:
+    token = API_KEY_PREFIX + secrets.token_urlsafe(32)
+    return IssuedApiKey(token, _sha(token), token[: len(API_KEY_PREFIX) + API_KEY_HINT_LENGTH])
+
+
+def bearer_token(request: Request) -> str | None:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
+
+
+async def api_key_owner(db: AsyncSession, token: str) -> tuple[ApiKey, User] | None:
+    row = (await db.execute(select(ApiKey, User).join(User, User.id == ApiKey.user_id).where(ApiKey.token_hash == _sha(token)))).first()
+    if row is None:
+        return None
+    key, user = row
+    if key.last_used_at is None or _now() - as_utc(key.last_used_at) > API_KEY_TOUCH_EVERY:
+        key.last_used_at = _now()
+        await db.commit()
+    return key, user
+
+
+def scope_allows(scope: str, path: str) -> bool:
+    return scope == API_KEY_SCOPE_FULL or path == JOBS_PATH or path.startswith(f"{JOBS_PATH}/")
+
+
+async def cookie_session_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
+    user = await _session_owner(db, request.cookies.get(settings.cookie_name))
+    if user is None:
+        raise HTTPException(401, "Not authenticated")
+    return user
+
+
+async def optional_user(request: Request, db: AsyncSession = Depends(get_db)) -> User | None:
+    user = await _session_owner(db, request.cookies.get(settings.cookie_name))
+    token = bearer_token(request) if user is None else None
+    if token is None:
+        return user
+    found = await api_key_owner(db, token)
+    if found is None:
+        raise HTTPException(401, "Invalid API key")
+    key, owner = found
+    if not scope_allows(key.scope, request.url.path):
+        raise HTTPException(403, "This API key only gives access to /jobs")
+    return owner
 
 
 async def current_user(user: User | None = Depends(optional_user)) -> User:

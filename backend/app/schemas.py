@@ -1080,5 +1080,120 @@ class ClaudeLoginIn(BaseModel):
     token: str = Field(min_length=20, max_length=500)
 
 
+JobStatus = Literal["found", "applied", "interview", "offer", "rejected"]
+WorkFormat = Literal["", "remote", "hybrid", "office"]
+SalaryPeriod = Literal["hour", "month", "year"]
+JobVia = Literal["panel", "claude"]
+ApiKeyScope = Literal["jobs", "full"]
+CurrencyCode = Field("EUR", pattern=r"^[A-Z]{3}$")
+
+
+class JobIn(BaseModel):
+    position: str = Field(min_length=1, max_length=160)
+    company: str = Field(min_length=1, max_length=160)
+    url: str = Field("", max_length=500)
+    location: str = Field("", max_length=120)
+    work_format: WorkFormat = ""
+    salary_min: Decimal | None = Money
+    salary_max: Decimal | None = Money
+    currency: str = CurrencyCode
+    salary_period: SalaryPeriod = "month"
+    source: str = Field("", max_length=60)
+    status: JobStatus = "applied"
+    applied_on: date | None = None
+    cv_id: int | None = None
+    contact: str = Field("", max_length=200)
+    note: str = Field("", max_length=10000)
+    via: JobVia = "panel"
+    allow_duplicate: bool = False
+
+
+class JobPatch(BaseModel):
+    position: str | None = Field(None, min_length=1, max_length=160)
+    company: str | None = Field(None, min_length=1, max_length=160)
+    url: str | None = Field(None, max_length=500)
+    location: str | None = Field(None, max_length=120)
+    work_format: WorkFormat | None = None
+    salary_min: Decimal | None = Money
+    salary_max: Decimal | None = Money
+    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+    salary_period: SalaryPeriod | None = None
+    source: str | None = Field(None, max_length=60)
+    status: JobStatus | None = None
+    applied_on: date | None = None
+    cv_id: int | None = None
+    contact: str | None = Field(None, max_length=200)
+    note: str | None = Field(None, max_length=10000)
+
+
+class JobOut(Orm):
+    id: int
+    position: str
+    company: str
+    url: str
+    location: str
+    work_format: str
+    salary_min: float | None
+    salary_max: float | None
+    currency: str
+    salary_period: str
+    source: str
+    status: str
+    applied_on: date | None
+    cv_id: int | None
+    got_interview: bool
+    contact: str
+    note: str
+    via: str
+    created_at: datetime
+    updated_at: datetime
+
+    _utc = field_validator("created_at", "updated_at")(_as_utc)
+
+
+class JobCheckOut(BaseModel):
+    matches: list[JobOut]
+
+
+class CvPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=80)
+    note: str | None = Field(None, max_length=2000)
+
+
+class CvOut(Orm):
+    id: int
+    name: str
+    filename: str
+    size: int
+    note: str
+    created_at: datetime
+    sent: int = 0
+    interviews: int = 0
+    offers: int = 0
+    rejected: int = 0
+
+    _utc = field_validator("created_at")(_as_utc)
+
+
+class ApiKeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    scope: ApiKeyScope = "jobs"
+
+
+class ApiKeyOut(Orm):
+    id: int
+    name: str
+    scope: str
+    hint: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+    _utc = field_validator("created_at", "last_used_at")(_as_utc)
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    token: str
+
+
 # Forward references (TodayOut lists types defined after it)
 TodayOut.model_rebuild()

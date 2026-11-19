@@ -22,10 +22,10 @@ def _parse(value: str) -> datetime | None:
         d = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return _aware(d)
+    return as_utc(d)
 
 
-def _aware(d: datetime) -> datetime:
+def as_utc(d: datetime) -> datetime:
     # SQLite returns naive datetimes (UTC)
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
@@ -37,7 +37,7 @@ def check_offline(request: Request, response: Response, updated_at: datetime | N
     sent = _parse(request.headers.get("x-client-now", ""))
     if sent is not None:
         at += utcnow() - sent
-    current = _aware(updated_at)
+    current = as_utc(updated_at)
     if current > at:
         raise HTTPException(409, "Changed on another device after this offline edit")
     base = _parse(request.headers.get("x-base-updated", ""))

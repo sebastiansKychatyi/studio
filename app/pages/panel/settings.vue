@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Account settings: appearance (stored on the server), who sees my calendar, who has access to my boards.
-import { CURRENCIES, type Currency, type TeamBoardItem, type TeamUser } from '~/composables/useTeam'
+import { API_KEY_SCOPES, CURRENCIES, type ApiKeyScope, type Currency, type TeamApiKey, type TeamBoardItem, type TeamUser } from '~/composables/useTeam'
 
 const { t } = useSite()
 const localePath = useLocalePath()
@@ -159,6 +159,47 @@ async function disconnectClaude() {
   await api('/assistant/claude', { method: 'DELETE' }).catch(() => flash(false))
   await refreshTelegram()
 }
+
+const apiKeys = ref<TeamApiKey[]>([])
+const keyForm = reactive({ name: '', scope: 'jobs' as ApiKeyScope })
+const newKey = ref<{ token: string; command: string } | null>(null)
+const keyBusy = ref(false)
+const revokeId = ref<number | null>(null)
+const copiedText = ref('')
+const COPIED_FOR_MS = 2000
+const CONFIRM_FOR_MS = 3000
+const loadApiKeys = () => api<TeamApiKey[]>('/api-keys').then((list) => (apiKeys.value = list)).catch(() => {})
+onMounted(loadApiKeys)
+const claudeMcpCommand = (token: string) => `claude mcp add --transport http duo-studio ${location.origin}/api/team/mcp --header "Authorization: Bearer ${token}"`
+async function createApiKey() {
+  keyBusy.value = true
+  try {
+    const created = await api<TeamApiKey & { token: string }>('/api-keys', { method: 'POST', body: { name: keyForm.name.trim(), scope: keyForm.scope } })
+    newKey.value = { token: created.token, command: claudeMcpCommand(created.token) }
+    keyForm.name = ''
+    await loadApiKeys()
+  } catch {
+    flash(false)
+  } finally {
+    keyBusy.value = false
+  }
+}
+async function revokeApiKey(id: number) {
+  if (revokeId.value !== id) {
+    revokeId.value = id
+    setTimeout(() => revokeId.value === id && (revokeId.value = null), CONFIRM_FOR_MS)
+    return
+  }
+  revokeId.value = null
+  await api(`/api-keys/${id}`, { method: 'DELETE' }).catch(() => flash(false))
+  await loadApiKeys()
+}
+async function copyText(text: string) {
+  await navigator.clipboard.writeText(text)
+  copiedText.value = text
+  setTimeout(() => copiedText.value === text && (copiedText.value = ''), COPIED_FOR_MS)
+}
+const fmtUsed = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 const myBoards = computed(() => boards.value.filter((b) => b.created_by === user.value?.id))
 const sharedBoards = computed(() => boards.value.filter((b) => b.created_by !== user.value?.id))
@@ -328,6 +369,42 @@ function openBoard(id: number) {
         <p class="st-muted">{{ st.claude.privacy }}</p>
       </section>
 
+      <section id="api-keys" class="st-card st-wide">
+        <h2><AppIcon name="plug" /> {{ st.apiKeys.title }}</h2>
+        <p class="st-note">{{ st.apiKeys.hint }}</p>
+        <form class="st-keyform" @submit.prevent="createApiKey">
+          <input v-model="keyForm.name" class="tp-input" required maxlength="80" :placeholder="st.apiKeys.namePh" :aria-label="st.apiKeys.name">
+          <select v-model="keyForm.scope" class="tp-input" :aria-label="st.apiKeys.scope">
+            <option v-for="s in API_KEY_SCOPES" :key="s" :value="s">{{ st.apiKeys.scopes[s] }}</option>
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm" :disabled="keyBusy || !keyForm.name.trim()">{{ st.apiKeys.create }}</button>
+        </form>
+        <div v-if="newKey" class="st-newkey" role="status">
+          <b>{{ st.apiKeys.created }}</b>
+          <div class="st-copyrow">
+            <code>{{ newKey.token }}</code>
+            <button type="button" class="btn btn-ghost btn-sm" @click="copyText(newKey.token)"><AppIcon :name="copiedText === newKey.token ? 'check' : 'copy'" /> {{ copiedText === newKey.token ? st.apiKeys.copied : st.apiKeys.copy }}</button>
+          </div>
+          <span>{{ st.apiKeys.command }}</span>
+          <div class="st-copyrow">
+            <code>{{ newKey.command }}</code>
+            <button type="button" class="btn btn-ghost btn-sm" @click="copyText(newKey.command)"><AppIcon :name="copiedText === newKey.command ? 'check' : 'copy'" /> {{ copiedText === newKey.command ? st.apiKeys.copied : st.apiKeys.copy }}</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="newKey = null">{{ st.apiKeys.done }}</button>
+        </div>
+        <p v-if="!apiKeys.length" class="st-muted">{{ st.apiKeys.none }}</p>
+        <ul v-else class="st-keys">
+          <li v-for="k in apiKeys" :key="k.id">
+            <span class="st-key-text">
+              <b>{{ k.name }}</b>
+              <small>{{ k.hint }}… · {{ st.apiKeys.scopes[k.scope] }} · {{ k.last_used_at ? `${st.apiKeys.lastUsed} ${fmtUsed(k.last_used_at)}` : st.apiKeys.never }}</small>
+            </span>
+            <button type="button" class="btn btn-sm tm-delete" :class="{ sure: revokeId === k.id }" @click="revokeApiKey(k.id)">{{ revokeId === k.id ? st.apiKeys.sure : st.apiKeys.revoke }}</button>
+          </li>
+        </ul>
+        <p class="st-muted">{{ st.apiKeys.privacy }}</p>
+      </section>
+
       <!-- Invoice details -->
       <section class="st-card st-wide">
         <h2><AppIcon name="doc" /> {{ st.invoice.title }}</h2>
@@ -442,7 +519,21 @@ function openBoard(id: number) {
 .st-board:hover { border-color: var(--accent); transform: translateY(-2px); }
 .st-board b { display: flex; align-items: center; gap: 7px; font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-board b .ico { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.st-keyform { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 6px 0 12px; }
+.st-newkey { display: grid; gap: 8px; margin-bottom: 12px; padding: 12px 14px; border-radius: 14px; background: rgba(25, 195, 166, .1); border: 1px solid rgba(25, 195, 166, .35); font-size: .86rem; }
+.st-newkey > .btn { justify-self: start; }
+.st-copyrow { display: flex; align-items: center; gap: 8px; }
+.st-copyrow code { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-2); font-size: .78rem; overflow-wrap: anywhere; user-select: all; }
+.st-keys { display: grid; gap: 6px; margin-bottom: 10px; }
+.st-keys li { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 14px; background: var(--bg); border: 1px solid var(--line); }
+.st-key-text { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
+.st-key-text b { font-size: .9rem; }
+.st-key-text small { color: var(--muted); font-weight: 600; font-size: .76rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 860px) { .st-grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  .st-keyform { grid-template-columns: 1fr; }
+  .st-copyrow { flex-direction: column; align-items: stretch; }
+}
 @media (max-width: 640px) {
   .st-card { padding: 18px 16px; }
   .st-row { flex-direction: column; align-items: stretch; }

@@ -1,13 +1,12 @@
 import asyncio
-import json
 import shutil
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import assistant, mcp_panel, monitoring, telegram
+from .. import assistant, mcp_http, monitoring, telegram
 from ..config import settings
 from ..db import get_db
 from ..models import AssistantChat, AssistantMessage, ClaudeLogin, User
@@ -164,23 +163,7 @@ async def mcp(key: str, request: Request):
     run = assistant.SANDBOX_RUNS.get(key)
     if run is None:
         raise HTTPException(404, "Unknown run")
-    try:
-        msg = json.loads(await request.body())
-    except ValueError:
-        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, 400)
-    batch = msg if isinstance(msg, list) else [msg]
-
-    def work() -> list[dict]:
-        token = mcp_panel.RUN.set(run)
-        try:
-            return [r for m in batch if isinstance(m, dict) and (r := mcp_panel.handle(m)) is not None]
-        finally:
-            mcp_panel.RUN.reset(token)
-
-    replies = await asyncio.to_thread(work)
-    if not replies:
-        return Response(status_code=202)  # only notifications
-    return JSONResponse(replies if isinstance(msg, list) else replies[0])
+    return await mcp_http.respond(request, run)
 
 
 @router.get("/mcp/{key}", include_in_schema=False)

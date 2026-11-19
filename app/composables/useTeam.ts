@@ -112,6 +112,27 @@ export interface TimeReport {
   rows: { client_id: number | null; project_id: number | null; card_id: number | null; title: string; minutes: number; rate: number | null; amount: number | null; currency: string }[]
   minutes: number; amounts: Record<string, number>; unbilled_minutes: number
 }
+export const JOB_STATUSES = ['found', 'applied', 'interview', 'offer', 'rejected'] as const
+export type JobStatus = (typeof JOB_STATUSES)[number]
+export const WORK_FORMATS = ['remote', 'hybrid', 'office'] as const
+export type WorkFormat = (typeof WORK_FORMATS)[number]
+export const SALARY_PERIODS = ['hour', 'month', 'year'] as const
+export type SalaryPeriod = (typeof SALARY_PERIODS)[number]
+export const JOB_CURRENCIES = ['EUR', 'USD', 'CZK', 'UAH', 'PLN', 'GBP'] as const
+export const JOB_VIA_CLAUDE = 'claude'
+export interface TeamJob {
+  id: number; position: string; company: string; url: string; location: string; work_format: WorkFormat | ''
+  salary_min: number | null; salary_max: number | null; currency: string; salary_period: SalaryPeriod
+  source: string; status: JobStatus; applied_on: string | null; cv_id: number | null; got_interview: boolean; contact: string; note: string; via: 'panel' | 'claude'
+  created_at: string; updated_at: string
+}
+export const CV_FILE_TYPES = '.pdf,.doc,.docx,.odt'
+export const CV_MAX_BYTES = 5 * 1024 * 1024
+export interface TeamCv { id: number; name: string; filename: string; size: number; note: string; created_at: string; sent: number; interviews: number; offers: number; rejected: number }
+export interface JobDuplicate { id: number; company: string; position: string; status: JobStatus; applied_on: string }
+export const API_KEY_SCOPES = ['jobs', 'full'] as const
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]
+export interface TeamApiKey { id: number; name: string; scope: ApiKeyScope; hint: string; created_at: string; last_used_at: string | null }
 // 125 → "2:05"
 export const hm = (minutes: number) => `${Math.floor(minutes / 60)}:${String(Math.floor(minutes % 60)).padStart(2, '0')}`
 

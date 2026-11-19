@@ -2,7 +2,7 @@ import datetime as dt
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .sync import utcnow
@@ -560,3 +560,56 @@ class ClaudeLogin(Base):
     secret: Mapped[str] = mapped_column(Text)  # monitoring.seal(...)
     hint: Mapped[str] = mapped_column(String(20), server_default="", default="")  # last characters, to recognise it
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JobCv(Base):
+    __tablename__ = "job_cvs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    filename: Mapped[str] = mapped_column(String(200))
+    media_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(Text, server_default="", default="")
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JobApplication(Base):
+    __tablename__ = "job_applications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    position: Mapped[str] = mapped_column(String(160))
+    company: Mapped[str] = mapped_column(String(160))
+    url: Mapped[str] = mapped_column(String(500), server_default="", default="")
+    location: Mapped[str] = mapped_column(String(120), server_default="", default="")
+    work_format: Mapped[str] = mapped_column(String(8), server_default="", default="")
+    salary_min: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    salary_max: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), server_default="EUR", default="EUR")
+    salary_period: Mapped[str] = mapped_column(String(5), server_default="month", default="month")
+    source: Mapped[str] = mapped_column(String(60), server_default="", default="")
+    status: Mapped[str] = mapped_column(String(10), server_default="applied", default="applied")
+    applied_on: Mapped[dt.date | None] = mapped_column(Date)
+    cv_id: Mapped[int | None] = mapped_column(ForeignKey("job_cvs.id", ondelete="SET NULL"), index=True)
+    got_interview: Mapped[bool] = mapped_column(Boolean, server_default="false", default=False)
+    contact: Mapped[str] = mapped_column(String(200), server_default="", default="")
+    note: Mapped[str] = mapped_column(Text, server_default="", default="")
+    via: Mapped[str] = mapped_column(String(8), server_default="panel", default="panel")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), default=utcnow, onupdate=utcnow)
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    scope: Mapped[str] = mapped_column(String(8))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    hint: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

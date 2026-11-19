@@ -13,9 +13,10 @@ from . import monitoring, notify, telegram
 from .config import settings
 from .db import SessionLocal, engine
 from .models import Base
-from .routers import alarms, assistant as assistant_router, auth, clients, events, kanban, money, monitoring as monitoring_router, push, settings as settings_router, study, time, today
+from .constants import API_PREFIX
+from .routers import alarms, api_keys, assistant as assistant_router, auth, clients, cvs, events, jobs, kanban, mcp, money, monitoring as monitoring_router, push, settings as settings_router, study, time, today
 
-PREFIX = "/api/team"
+PREFIX = API_PREFIX
 
 # Columns added after the first release: (table, column, SQL type)
 ADDED_COLUMNS = [
@@ -106,7 +107,7 @@ app = FastAPI(
 )
 
 for r in (auth.router, kanban.router, alarms.router, money.router, events.router, settings_router.router, push.router, today.router, study.router,
-          clients.router, time.router, monitoring_router.router, assistant_router.router):
+          clients.router, time.router, monitoring_router.router, assistant_router.router, cvs.router, jobs.router, api_keys.router, mcp.router):
     app.include_router(r, prefix=PREFIX)
 
 
