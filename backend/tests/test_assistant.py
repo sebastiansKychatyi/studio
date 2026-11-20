@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from datetime import timedelta, timezone
@@ -228,22 +229,29 @@ class HandleTest(DbCase):
         self.addAsyncCleanup(a.close)
         self.addAsyncCleanup(b.close)
         seb = await a.scalar(select(User))
-        order = []
+        order, running, overlapped = [], [], []
+        started = threading.Event()
 
         def claude(user, prompt, system, env, run=None, login=None):
             import time as clock
 
+            overlapped.append(bool(running))
+            running.append(1)
             order.append(prompt.rsplit("Message: ", 1)[1])
+            started.set()
             clock.sleep(0.2)
+            running.pop()
             return "ok", []
 
         parser = lambda text, ctx: None  # noqa: E731
         with mock.patch.object(assistant, "claude_ready", return_value=True):
-            first, second = await asyncio.gather(
-                assistant.handle(a, seb, "first", "telegram", Api(), parser, claude),
-                assistant.handle(b, seb, "second", "telegram", Api(), parser, claude),
-            )
+            # The second message comes while the first is being answered (asking both at once has no defined order)
+            first_task = asyncio.create_task(assistant.handle(a, seb, "first", "telegram", Api(), parser, claude))
+            self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            second = await assistant.handle(b, seb, "second", "telegram", Api(), parser, claude)
+            first = await first_task
         self.assertEqual(order, ["first", "second"])  # both answered, none dropped as "busy"
+        self.assertEqual(overlapped, [False, False])  # one after the other, never at the same time
         self.assertEqual((first.text, second.text), ("ok", "ok"))
 
     async def test_refused_without_claude_says_not_saved(self):
