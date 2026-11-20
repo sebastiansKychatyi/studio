@@ -186,11 +186,30 @@ async function handleScan(token: string) {
   try {
     const r = await api<WorkScan>('/work/scan', { method: 'POST', body: { token } })
     scanNotice.value = { kind: r.result, shift: r.shift }
+    // Leaving: ask what was done, so the shift is more than "was here"
+    if (r.result === 'out' && r.shift) doneForm.value = { id: r.shift.id, note: r.shift.note }
   } catch (e) {
     const status = httpStatus(e)
     if (status === STATUS_FORBIDDEN) scanNotice.value = { kind: 'foreign', shift: null }
     else if (status === STATUS_NOT_FOUND) scanNotice.value = { kind: 'unknown', shift: null }
     else toast(e)
+  }
+}
+const doneForm = ref<{ id: number; note: string } | null>(null)
+const savingDone = ref(false)
+async function saveDone() {
+  const f = doneForm.value
+  if (!f) return
+  savingDone.value = true
+  try {
+    const shift = await api<WorkShift>(`/work/shifts/${f.id}`, { method: 'PATCH', body: { note: f.note } })
+    if (scanNotice.value?.shift?.id === shift.id) scanNotice.value.shift = shift
+    doneForm.value = null
+    await load()
+  } catch (e) {
+    toast(e)
+  } finally {
+    savingDone.value = false
   }
 }
 const scanGood = computed(() => scanNotice.value?.kind === 'in' || scanNotice.value?.kind === 'out')
@@ -319,6 +338,29 @@ async function removeShift() {
         <button type="button" class="tp-icon-btn sm" :aria-label="p.close" @click="scanNotice = null"><AppIcon name="close" /></button>
       </div>
     </Transition>
+
+    <!-- After scanning out: what was done in this shift (saved as its note) -->
+    <div v-if="doneForm" class="tm-overlay wh-no-print" @click.self="doneForm = null">
+      <form class="tm" role="dialog" aria-modal="true" :aria-label="w.done.title" @submit.prevent="saveDone">
+        <header class="tm-head">
+          <h2>{{ w.done.title }}</h2>
+          <button type="button" class="tp-icon-btn sm" :aria-label="p.close" @click="doneForm = null"><AppIcon name="close" /></button>
+        </header>
+        <p v-if="scanDetail" class="wh-done-shift">{{ scanDetail }}</p>
+        <label class="tp-field">
+          <span>{{ w.done.label }}</span>
+          <textarea v-model="doneForm.note" rows="4" maxlength="300" :placeholder="w.done.placeholder" autofocus />
+        </label>
+        <small class="wh-done-count">{{ doneForm.note.length }} / 300</small>
+        <footer class="tm-foot">
+          <span />
+          <div class="tm-foot-right">
+            <button type="button" class="btn btn-ghost btn-sm" @click="doneForm = null">{{ w.done.skip }}</button>
+            <button class="btn btn-primary btn-sm" :disabled="savingDone || !doneForm.note.trim()">{{ p.save }}</button>
+          </div>
+        </footer>
+      </form>
+    </div>
 
     <section class="wh-people wh-no-print">
       <article v-for="s in stats" :key="s.member.id" class="wh-person" :data-c="s.member.id % 3">
@@ -473,6 +515,8 @@ async function removeShift() {
 .wh-scan.good .wh-scan-icon { background: #19C3A6; }
 .wh-scan.bad { border-color: rgba(229, 72, 77, .4); }
 .wh-scan.bad .wh-scan-icon { background: #E5484D; }
+.wh-done-shift { margin-bottom: 10px; color: var(--ink-2); font-weight: 700; font-variant-numeric: tabular-nums; }
+.wh-done-count { display: block; margin-top: -6px; text-align: right; color: var(--muted); font-size: .76rem; font-weight: 600; }
 
 .wh-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .wh-person { display: grid; gap: 12px; padding: 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--c); }

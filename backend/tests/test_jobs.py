@@ -275,6 +275,96 @@ class CvTest(ApiCase):
         self.assertEqual(len((await self.http.get(f"{API_PREFIX}/jobs/cvs", headers=self.with_key(token))).json()), 1)
 
 
+class ShareTest(ApiCase):
+    """Each person decides who may see their job search; the other one only reads."""
+
+    async def setup_roman(self) -> tuple[dict, dict]:
+        job = (await self.add_job(self.as_user("roman"), company="Globex")).json()
+        cv = (await self.http.post(f"{API_PREFIX}/jobs/cvs", params={"filename": "cv.pdf"}, content=b"%PDF-1.4 x", headers=self.as_user("roman"))).json()
+        return job, cv
+
+    async def test_hidden_until_shared(self):
+        _, cv = await self.setup_roman()
+        roman = self.roman.id
+        self.assertEqual((await self.http.get(f"{API_PREFIX}/jobs", params={"owner": roman}, headers=self.as_user("seb"))).status_code, 404)
+        self.assertEqual((await self.http.get(f"{API_PREFIX}/jobs/cvs", params={"owner": roman}, headers=self.as_user("seb"))).status_code, 404)
+        self.assertEqual((await self.http.get(f"{API_PREFIX}/jobs/cvs/{cv['id']}/file", headers=self.as_user("seb"))).status_code, 404)
+
+    async def test_owner_shares_and_takes_it_back(self):
+        _, cv = await self.setup_roman()
+        roman, seb = self.roman.id, self.seb.id
+        self.assertEqual((await self.http.put(f"{API_PREFIX}/jobs/shares/{seb}", headers=self.as_user("roman"))).status_code, 204)
+        r = await self.http.get(f"{API_PREFIX}/jobs", params={"owner": roman}, headers=self.as_user("seb"))
+        self.assertEqual([x["company"] for x in r.json()], ["Globex"])
+        self.assertEqual(len((await self.http.get(f"{API_PREFIX}/jobs/cvs", params={"owner": roman}, headers=self.as_user("seb"))).json()), 1)
+        self.assertEqual((await self.http.get(f"{API_PREFIX}/jobs/cvs/{cv['id']}/file", headers=self.as_user("seb"))).status_code, 200)
+        listed = (await self.http.get(f"{API_PREFIX}/jobs/shares", headers=self.as_user("seb"))).json()
+        self.assertEqual([(u["username"], u["mine"], u["theirs"]) for u in listed], [("roman", "none", "view")])
+        # Seb's own job search stays private: sharing is one way
+        self.assertEqual((await self.http.get(f"{API_PREFIX}/jobs", params={"owner": seb}, headers=self.as_user("roman"))).status_code, 404)
+        await self.http.delete(f"{API_PREFIX}/jobs/shares/{seb}", headers=self.as_user("roman"))
+        self.assertEqual((await self.http.get(f"{API_PREFIX}/jobs", params={"owner": roman}, headers=self.as_user("seb"))).status_code, 404)
+
+    async def test_viewer_only_reads(self):
+        job, cv = await self.setup_roman()
+        await self.http.put(f"{API_PREFIX}/jobs/shares/{self.seb.id}", headers=self.as_user("roman"))
+        self.assertEqual((await self.http.patch(f"{API_PREFIX}/jobs/{job['id']}", json={"status": "offer"}, headers=self.as_user("seb"))).status_code, 404)
+        self.assertEqual((await self.http.delete(f"{API_PREFIX}/jobs/{job['id']}", headers=self.as_user("seb"))).status_code, 404)
+        self.assertEqual((await self.http.delete(f"{API_PREFIX}/jobs/cvs/{cv['id']}", headers=self.as_user("seb"))).status_code, 404)
+        self.assertEqual((await self.add_job(self.as_user("seb"), cv_id=cv["id"])).status_code, 422)  # cannot attach Roman's CV
+
+    async def test_viewer_cannot_add_to_my_table(self):
+        await self.http.put(f"{API_PREFIX}/jobs/shares/{self.seb.id}", headers=self.as_user("roman"))
+        r = await self.http.post(f"{API_PREFIX}/jobs", params={"owner": self.roman.id}, json={"position": "Dev", "company": "Initech"}, headers=self.as_user("seb"))
+        self.assertEqual(r.status_code, 403)
+
+    async def test_helper_adds_to_my_table_without_duplicates(self):
+        await self.add_job(self.as_user("roman"), company="Acme s.r.o.")
+        r = await self.http.put(f"{API_PREFIX}/jobs/shares/{self.seb.id}", json={"edit": True}, headers=self.as_user("roman"))
+        self.assertEqual(r.status_code, 204)
+        roman = {"owner": self.roman.id}
+        # The same company in Roman's table, written differently: refused for the helper too
+        dup = await self.http.post(f"{API_PREFIX}/jobs", params=roman, json={"position": "Dev", "company": "ACME"}, headers=self.as_user("seb"))
+        self.assertEqual(dup.status_code, 409)
+        check = (await self.http.get(f"{API_PREFIX}/jobs/check", params={**roman, "company": "acme"}, headers=self.as_user("seb"))).json()
+        self.assertEqual(len(check["matches"]), 1)
+        from app.routers import jobs as jobs_router
+
+        with mock.patch.object(jobs_router.notify, "send", return_value=1) as send:
+            new = await self.http.post(f"{API_PREFIX}/jobs", params=roman, json={"position": "Dev", "company": "Initech"}, headers=self.as_user("seb"))
+            self.assertEqual(new.status_code, 201)
+            self.assertEqual(new.json()["added_by"], self.seb.id)
+            changed = await self.http.patch(f"{API_PREFIX}/jobs/{new.json()['id']}", json={"status": "interview"}, headers=self.as_user("seb"))
+            self.assertEqual(changed.status_code, 200)
+            await self.http.patch(f"{API_PREFIX}/jobs/{new.json()['id']}", json={"note": "call on Monday"}, headers=self.as_user("seb"))
+        # Roman got two notifications (added, status), none for the note; the job is in Roman's table, not Seb's
+        self.assertEqual([c.args[1:3] for c in send.call_args_list], [(self.roman.id, "jobs"), (self.roman.id, "jobs")])
+        payload = send.call_args_list[0].args[3]({"jobAdded": "{name} added", "jobStatus": "", "jobStatuses": {}}, "en")
+        self.assertEqual((payload["title"], payload["body"]), ("seb added", "Initech · Dev"))
+        self.assertEqual([x["company"] for x in (await self.http.get(f"{API_PREFIX}/jobs", headers=self.as_user("seb"))).json()], [])
+        # A helper does not delete; the owner does
+        self.assertEqual((await self.http.delete(f"{API_PREFIX}/jobs/{new.json()['id']}", headers=self.as_user("seb"))).status_code, 404)
+
+    async def test_owner_edits_without_notifying_himself(self):
+        from app.routers import jobs as jobs_router
+
+        with mock.patch.object(jobs_router.notify, "send", return_value=1) as send:
+            job = (await self.add_job(self.as_user("roman"))).json()
+            await self.http.patch(f"{API_PREFIX}/jobs/{job['id']}", json={"status": "offer"}, headers=self.as_user("roman"))
+        send.assert_not_called()
+        self.assertIsNone(job["added_by"])
+
+    async def test_help_can_be_taken_back(self):
+        await self.http.put(f"{API_PREFIX}/jobs/shares/{self.seb.id}", json={"edit": True}, headers=self.as_user("roman"))
+        await self.http.put(f"{API_PREFIX}/jobs/shares/{self.seb.id}", json={"edit": False}, headers=self.as_user("roman"))
+        r = await self.http.post(f"{API_PREFIX}/jobs", params={"owner": self.roman.id}, json={"position": "Dev", "company": "Initech"}, headers=self.as_user("seb"))
+        self.assertEqual(r.status_code, 403)
+
+    async def test_cannot_share_with_self_or_nobody(self):
+        self.assertEqual((await self.http.put(f"{API_PREFIX}/jobs/shares/{self.roman.id}", headers=self.as_user("roman"))).status_code, 404)
+        self.assertEqual((await self.http.put(f"{API_PREFIX}/jobs/shares/999", headers=self.as_user("roman"))).status_code, 404)
+
+
 class McpEndpointTest(ApiCase):
     def rpc(self, method: str, params: dict | None = None) -> dict:
         return {"jsonrpc": "2.0", "id": 1, "method": method, **({"params": params} if params else {})}

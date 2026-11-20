@@ -227,26 +227,35 @@ JOB_SUMMARY_FIELDS = ("id", "company", "position", "status", "applied_on", "url"
 CV_SUMMARY_FIELDS = ("id", "name", "filename", "note", "sent", "interviews", "offers", "rejected")
 
 
+def _owner(a: dict) -> dict | None:
+    # Someone else's job search (they must let this user see it, or help with it to change it)
+    return {"owner": a["owner_id"]} if a.get("owner_id") else None
+
+
 def list_jobs(a: dict) -> dict:
     query = (a.get("search") or "").casefold()
-    rows = [r for r in api("GET", "/jobs") or []
+    rows = [r for r in api("GET", "/jobs", query=_owner(a)) or []
             if (not a.get("status") or r["status"] == a["status"]) and (not query or query in f"{r['company']} {r['position']} {r['location']}".casefold())]
     return {"count": len(rows), "companies": sorted({r["company"] for r in rows}, key=str.casefold), "jobs": [pick(r, *JOB_SUMMARY_FIELDS) for r in rows]}
 
 
-def list_cvs(_: dict) -> list:
-    return [pick(cv, *CV_SUMMARY_FIELDS) for cv in api("GET", "/jobs/cvs") or []]
+def list_cvs(a: dict) -> list:
+    return [pick(cv, *CV_SUMMARY_FIELDS) for cv in api("GET", "/jobs/cvs", query=_owner(a)) or []]
 
 
 def check_job(a: dict) -> dict:
-    found = (api("GET", "/jobs/check", query={"company": a["company"], "url": a.get("url") or ""}) or {}).get("matches") or []
+    found = (api("GET", "/jobs/check", query={"company": a["company"], "url": a.get("url") or "", **(_owner(a) or {})}) or {}).get("matches") or []
     matches = [pick(r, *JOB_SUMMARY_FIELDS) for r in found]
     return {"already_in_table": bool(matches), "matches": matches}
 
 
 def add_job(a: dict) -> dict:
     body = {**pick(a, *JOB_FIELDS, "allow_duplicate"), "via": JOB_VIA_CLAUDE}
-    return created(api("POST", "/jobs", body), "/jobs", f"{a['company']} · {a['position']}")
+    return created(api("POST", "/jobs", body, query=_owner(a)), "/jobs", f"{a['company']} · {a['position']}")
+
+
+def list_job_shares(_: dict) -> list:
+    return [pick(u, "id", "username", "name", "theirs") for u in api("GET", "/jobs/shares") or [] if u.get("theirs") != "none"]
 
 
 def update_job(a: dict) -> dict:
@@ -310,14 +319,16 @@ TOOLS = {
     "get_client": (get_client, "One client with projects, contact history, invoices, tasks and meetings.", obj({"client_id": {"type": "integer"}}, ["client_id"])),
     "list_users": (list_users, "Panel users (for assigning tasks).", obj({}, [])),
     "list_jobs": (list_jobs, "Job applications in the table: every company and vacancy already applied to. Call it first and never apply to a company from this list again.",
-                  obj({"status": {"type": "string", "enum": list(JOB_STATUSES)}, "search": {"type": "string"}}, [])),
+                  obj({"status": {"type": "string", "enum": list(JOB_STATUSES)}, "search": {"type": "string"}, "owner_id": {"type": "integer", "description": "Job search of another person (see list_job_shares); empty = your own"}}, [])),
     "list_cvs": (list_cvs, "The user's CVs (id, name, file) with results: how many applications each was sent with and how many led to an interview or offer. "
-                 "Pass the id of the CV you send as cv_id to add_job.", obj({}, [])),
+                 "Pass the id of the CV you send as cv_id to add_job.", obj({"owner_id": {"type": "integer", "description": "Job search of another person (see list_job_shares); empty = your own"}}, [])),
     "check_job": (check_job, "Check one company (and the vacancy link) before applying: already_in_table = true means skip it.",
-                  obj({"company": {"type": "string"}, "url": {"type": "string"}}, ["company"])),
+                  obj({"company": {"type": "string"}, "url": {"type": "string"}, "owner_id": {"type": "integer", "description": "Job search of another person (see list_job_shares); empty = your own"}}, ["company"])),
     "add_job": (add_job, "Add a job application to the table right after applying (status applied) or when saving a vacancy for later (status found). "
                 "Refused when the company is already in the table unless allow_duplicate is true.",
-                obj({**JOB_PROPERTIES, "allow_duplicate": {"type": "boolean"}}, ["position", "company"])),
+                obj({**JOB_PROPERTIES, "allow_duplicate": {"type": "boolean"}, "owner_id": {"type": "integer", "description": "Job search of another person (see list_job_shares); empty = your own"}}, ["position", "company"])),
+    "list_job_shares": (list_job_shares, "People whose job search you may see (theirs = view) or help with (theirs = edit: add and update "
+                        "applications in their table with owner_id). Their table is checked for duplicates, not yours.", obj({}, [])),
     "update_job": (update_job, "Change a job application by id, e.g. status interview, offer or rejected, or a note.",
                    obj({"job_id": {"type": "integer"}, **JOB_PROPERTIES}, ["job_id"])),
     "propose_change": (propose_change, "Propose changing (PATCH with body) or deleting (DELETE) an existing entry, e.g. path /events/12. The user must confirm.",
@@ -325,7 +336,7 @@ TOOLS = {
                             "label": {"type": "string", "description": "What changes, for the confirm button"}}, ["method", "path", "label"])),
 }
 
-JOB_TOOLS = frozenset({"list_jobs", "list_cvs", "check_job", "add_job", "update_job"})
+JOB_TOOLS = frozenset({"list_jobs", "list_cvs", "check_job", "add_job", "update_job", "list_job_shares"})
 API_KEY_ONLY_TOOLS = frozenset({"update_job"})
 CONFIRMED_IN_PANEL_TOOLS = frozenset({"propose_change"})
 

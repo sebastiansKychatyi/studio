@@ -576,6 +576,18 @@ class JobCv(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class JobShare(Base):
+    """The owner lets this person see their job search (applications and CVs); with can_edit they also help:
+    add applications to the owner's table and change them (the owner gets a notification)."""
+
+    __tablename__ = "job_shares"
+
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    viewer_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    can_edit: Mapped[bool] = mapped_column(Boolean, server_default="false", default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class JobApplication(Base):
     __tablename__ = "job_applications"
 
@@ -598,6 +610,7 @@ class JobApplication(Base):
     contact: Mapped[str] = mapped_column(String(200), server_default="", default="")
     note: Mapped[str] = mapped_column(Text, server_default="", default="")
     via: Mapped[str] = mapped_column(String(8), server_default="panel", default="panel")
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # a helper; empty = the owner
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), default=utcnow, onupdate=utcnow)
 

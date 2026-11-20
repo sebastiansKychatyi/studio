@@ -123,7 +123,7 @@ export const JOB_VIA_CLAUDE = 'claude'
 export interface TeamJob {
   id: number; position: string; company: string; url: string; location: string; work_format: WorkFormat | ''
   salary_min: number | null; salary_max: number | null; currency: string; salary_period: SalaryPeriod
-  source: string; status: JobStatus; applied_on: string | null; cv_id: number | null; got_interview: boolean; contact: string; note: string; via: 'panel' | 'claude'
+  source: string; status: JobStatus; applied_on: string | null; cv_id: number | null; got_interview: boolean; contact: string; note: string; via: 'panel' | 'claude'; added_by: number | null
   created_at: string; updated_at: string
 }
 export const CV_FILE_TYPES = '.pdf,.doc,.docx,.odt'

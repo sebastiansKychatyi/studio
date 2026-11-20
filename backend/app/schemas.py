@@ -1145,6 +1145,7 @@ class JobOut(Orm):
     contact: str
     note: str
     via: str
+    added_by: int | None = None  # a helper who added it; empty = the owner
     created_at: datetime
     updated_at: datetime
 
@@ -1158,6 +1159,21 @@ class JobCheckOut(BaseModel):
 class CvPatch(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=80)
     note: str | None = Field(None, max_length=2000)
+
+
+ShareLevel = Literal["none", "view", "edit"]  # edit = helps: adds and changes applications
+
+
+class JobShareOut(BaseModel):
+    id: int
+    username: str
+    name: str
+    mine: ShareLevel  # what they may do with my job search
+    theirs: ShareLevel  # what I may do with theirs
+
+
+class JobShareIn(BaseModel):
+    edit: bool = False
 
 
 class CvOut(Orm):

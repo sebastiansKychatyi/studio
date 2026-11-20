@@ -2,7 +2,7 @@
 import { CV_FILE_TYPES, CV_MAX_BYTES, JOB_CURRENCIES, JOB_STATUSES, JOB_VIA_CLAUDE, SALARY_PERIODS, WORK_FORMATS, type JobDuplicate, type JobStatus, type TeamCv, type TeamJob, type WorkFormat } from '~/composables/useTeam'
 
 type SortKey = 'company' | 'position' | 'salary' | 'status' | 'applied_on'
-type JobDraft = Omit<TeamJob, 'id' | 'salary_min' | 'salary_max' | 'via' | 'got_interview' | 'created_at' | 'updated_at' | 'applied_on'> & {
+type JobDraft = Omit<TeamJob, 'id' | 'salary_min' | 'salary_max' | 'via' | 'added_by' | 'got_interview' | 'created_at' | 'updated_at' | 'applied_on'> & {
   id: number | null; salary_min: string; salary_max: string; applied_on: string
 }
 
@@ -31,6 +31,11 @@ const MIN_SENT_FOR_BEST = 3
 const BYTES_PER_KB = 1024
 const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB
 
+// Other people of the team: what they may do with my job search, and I with theirs (edit = helps: adds and changes)
+type ShareLevel = 'none' | 'view' | 'edit'
+interface ShareUser { id: number; username: string; name: string; mine: ShareLevel; theirs: ShareLevel }
+const SHARE_LEVELS: ShareLevel[] = ['none', 'view', 'edit']
+
 const jobs = ref<TeamJob[]>([])
 const cvs = ref<TeamCv[]>([])
 const loading = ref(true)
@@ -40,17 +45,71 @@ function showError(text: string) {
   setTimeout(() => (failed.value = ''), TOAST_FOR_MS)
 }
 const toast = (e: unknown) => showError(isOffline(e) ? p.value.offlineOnly : p.value.errorServer)
+
+const people = ref<ShareUser[]>([])
+const owner = ref<number | null>(null)  // null = my own job search
+const viewing = computed(() => people.value.find((u) => u.id === owner.value) || null)
+const helping = computed(() => viewing.value?.theirs === 'edit')  // someone else's table that I may change
+const readonly = computed(() => owner.value !== null && !helping.value)
+const others = computed(() => owner.value !== null)  // CVs, keys and deleting stay with the owner
+const viewable = computed(() => people.value.filter((u) => u.theirs !== 'none'))
+const sharedWith = computed(() => people.value.filter((u) => u.mine !== 'none'))
+const personName = (u: ShareUser) => u.name || u.username
+const ownerName = computed(() => (viewing.value ? personName(viewing.value) : ''))
+// Who added an application: a helper's name, "you" when I added it to someone else's table
+function addedBy(x: TeamJob) {
+  if (!x.added_by) return ''
+  const u = people.value.find((p) => p.id === x.added_by)
+  return u ? personName(u) : j.value.share.you
+}
+const ownerQuery = () => (owner.value === null ? {} : { owner: owner.value })
+
 async function load() {
   try {
-    ;[jobs.value, cvs.value] = await Promise.all([api<TeamJob[]>('/jobs'), api<TeamCv[]>('/jobs/cvs')])
+    const query = ownerQuery()
+    ;[jobs.value, cvs.value] = await Promise.all([api<TeamJob[]>('/jobs', { query }), api<TeamCv[]>('/jobs/cvs', { query })])
   } catch (e) {
+    // They stopped sharing meanwhile: back to my own
+    if (owner.value !== null && (e as { status?: number }).status === 404) {
+      owner.value = null
+      loadPeople()
+      return load()
+    }
     toast(e)
   } finally {
     loading.value = false
   }
 }
-onMounted(load)
+async function loadPeople() {
+  people.value = await api<ShareUser[]>('/jobs/shares').catch(() => [])
+}
+onMounted(() => {
+  load()
+  loadPeople()
+})
 watch(synced, load)
+
+function showOwner(id: number | null) {
+  if (id === owner.value) return
+  owner.value = id
+  cvFilter.value = null
+  form.value = null
+  jobs.value = []
+  cvs.value = []
+  loading.value = true
+  load()
+}
+async function setShare(u: ShareUser, level: ShareLevel) {
+  const before = u.mine
+  u.mine = level
+  try {
+    if (level === 'none') await api(`/jobs/shares/${u.id}`, { method: 'DELETE' })
+    else await api(`/jobs/shares/${u.id}`, { method: 'PUT', body: { edit: level === 'edit' } })
+  } catch (e) {
+    u.mine = before
+    toast(e)
+  }
+}
 
 const search = ref('')
 const status = ref<JobStatus | ''>('')
@@ -98,6 +157,7 @@ const fmtDay = (s: string | null) => (s ? new Date(`${s}T12:00:00`).toLocaleDate
 const safeUrl = (url: string) => (/^https?:\/\//i.test(url) ? url : `https://${url}`)
 
 async function setStatus(x: TeamJob, next: JobStatus) {
+  if (readonly.value) return
   try {
     Object.assign(x, await api<TeamJob>(`/jobs/${x.id}`, { method: 'PATCH', body: { status: next } }))
   } catch (e) {
@@ -126,12 +186,13 @@ const toNumber = (s: string) => {
 }
 async function saveForm(allowDuplicate = false) {
   const f = form.value
+  if (readonly.value) return (form.value = null)
   if (!f?.position.trim() || !f.company.trim()) return
   const { id, ...rest } = f
   const body = { ...rest, salary_min: toNumber(f.salary_min), salary_max: toNumber(f.salary_max), applied_on: f.applied_on || null }
   try {
     if (id) await api(`/jobs/${id}`, { method: 'PATCH', body })
-    else await api('/jobs', { method: 'POST', body: { ...body, allow_duplicate: allowDuplicate } })
+    else await api('/jobs', { method: 'POST', body: { ...body, allow_duplicate: allowDuplicate }, query: ownerQuery() })
     form.value = null
     await load()
   } catch (e) {
@@ -162,7 +223,7 @@ const bestCvId = computed(() => {
 })
 const fileSize = (bytes: number) => (bytes >= BYTES_PER_MB ? `${(bytes / BYTES_PER_MB).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / BYTES_PER_KB))} KB`)
 const cvFileUrl = (cv: TeamCv) => `/api/team/jobs/cvs/${cv.id}/file`
-const reloadCvs = async () => (cvs.value = await api<TeamCv[]>('/jobs/cvs'))
+const reloadCvs = async () => (cvs.value = await api<TeamCv[]>('/jobs/cvs', { query: ownerQuery() }))
 
 const cvInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
@@ -228,10 +289,37 @@ async function copyPrompt() {
         <h1>{{ j.title }}</h1>
         <p>{{ j.subtitle }}</p>
       </div>
-      <button type="button" class="btn btn-primary btn-sm" @click="openForm()"><AppIcon name="plus" /> {{ j.newJob }}</button>
+      <button v-if="!readonly" type="button" class="btn btn-primary btn-sm" @click="openForm()"><AppIcon name="plus" /> {{ j.newJob }}</button>
     </header>
 
-    <details class="jb-claude">
+    <!-- Whose job search: mine, or of someone who shares theirs with me -->
+    <nav v-if="viewable.length" class="jb-owners" :aria-label="j.share.whose">
+      <button type="button" :class="{ on: owner === null }" :aria-pressed="owner === null" @click="showOwner(null)"><AppIcon name="user" /> {{ j.share.mine }}</button>
+      <button v-for="u in viewable" :key="u.id" type="button" :class="{ on: owner === u.id }" :aria-pressed="owner === u.id" @click="showOwner(u.id)">
+        <AppIcon name="users" /> {{ personName(u) }}
+      </button>
+    </nav>
+    <p v-if="readonly" class="jb-readonly"><AppIcon name="lock" /> {{ j.share.readonly.replace('{name}', ownerName) }}</p>
+    <p v-else-if="helping" class="jb-readonly help"><AppIcon name="users" /> {{ j.share.helping.replaceAll('{name}', ownerName) }}</p>
+
+    <!-- Who may see my job search -->
+    <details v-if="!others && people.length" class="jb-claude jb-share">
+      <summary><AppIcon name="users" /> {{ j.share.title }}<small v-if="sharedWith.length">{{ sharedWith.map(personName).join(', ') }}</small></summary>
+      <p>{{ j.share.intro }}</p>
+      <ul class="jb-share-list">
+        <li v-for="u in people" :key="u.id">
+          <b>{{ personName(u) }}</b>
+          <div class="jb-levels" role="radiogroup" :aria-label="personName(u)">
+            <button v-for="lv in SHARE_LEVELS" :key="lv" type="button" role="radio" :aria-checked="u.mine === lv" :class="{ on: u.mine === lv }" @click="setShare(u, lv)">
+              {{ j.share.levels[lv] }}
+            </button>
+          </div>
+          <small v-if="u.theirs !== 'none'">{{ u.theirs === 'edit' ? j.share.theyLetHelp : j.share.theyShare }}</small>
+        </li>
+      </ul>
+    </details>
+
+    <details v-if="!others" class="jb-claude">
       <summary><AppIcon name="bot" /> {{ j.claude.title }}</summary>
       <p>{{ j.claude.intro }}</p>
       <ol>
@@ -250,7 +338,7 @@ async function copyPrompt() {
     <section class="jb-cvs" :aria-label="j.cv.title">
       <header class="jb-cvs-head">
         <h2><AppIcon name="doc" /> {{ j.cv.title }}</h2>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="uploading" @click="cvInput?.click()">
+        <button v-if="!others" type="button" class="btn btn-ghost btn-sm" :disabled="uploading" @click="cvInput?.click()">
           <AppIcon name="plus" /> {{ uploading ? j.cv.uploading : j.cv.upload }}
         </button>
         <input ref="cvInput" type="file" :accept="CV_FILE_TYPES" hidden @change="uploadCv">
@@ -272,8 +360,8 @@ async function copyPrompt() {
           </div>
           <div class="jb-cv-actions">
             <a :href="cvFileUrl(cv)" target="_blank" rel="noopener" class="tp-icon-btn sm" :title="j.cv.open" :aria-label="j.cv.open"><AppIcon name="download" /></a>
-            <button type="button" class="tp-icon-btn sm" :title="j.cv.rename" :aria-label="j.cv.rename" @click="startRename(cv)"><AppIcon name="edit" /></button>
-            <button type="button" class="btn btn-sm tm-delete" :class="{ sure: deletingCv === cv.id }" :aria-label="p.delete" @click="deleteCv(cv)">
+            <button v-if="!others" type="button" class="tp-icon-btn sm" :title="j.cv.rename" :aria-label="j.cv.rename" @click="startRename(cv)"><AppIcon name="edit" /></button>
+            <button v-if="!others" type="button" class="btn btn-sm tm-delete" :class="{ sure: deletingCv === cv.id }" :aria-label="p.delete" @click="deleteCv(cv)">
               <AppIcon name="trash" /><template v-if="deletingCv === cv.id"> {{ p.sure }}</template>
             </button>
           </div>
@@ -293,7 +381,36 @@ async function copyPrompt() {
 
     <div v-if="loading && !jobs.length" class="kb-loading"><span class="spinner" /></div>
     <p v-else-if="!shown.length" class="al-empty">{{ jobs.length ? j.nothingFound : j.empty }}</p>
-    <div v-else class="jb-table-wrap">
+    <template v-else>
+    <!-- Phones and narrow tablets: one card per application instead of the wide table -->
+    <ul class="jb-cards">
+      <li v-for="x in shown" :key="x.id" class="jb-card" :class="x.status">
+        <button type="button" class="jb-card-main" @click="openForm(x)">
+          <span class="jb-card-top">
+            <b>{{ x.company }}</b>
+            <AppIcon v-if="x.via === JOB_VIA_CLAUDE" name="bot" class="jb-claude-mark" :title="j.byClaude" :aria-label="j.byClaude" />
+            <span v-if="addedBy(x)" class="jb-by">+ {{ addedBy(x) }}</span>
+            <small>{{ fmtDay(x.applied_on) }}</small>
+          </span>
+          <span class="jb-card-pos">{{ x.position }}</span>
+          <span class="jb-card-meta">
+            <span v-if="x.salary_min !== null || x.salary_max !== null" class="jb-num">{{ salaryText(x) }}</span>
+            <span v-if="x.work_format" class="jb-chip">{{ j.formats[x.work_format] }}</span>
+            <span v-if="x.location">{{ x.location }}</span>
+            <span v-if="x.source">{{ x.source }}</span>
+            <span v-if="x.cv_id" class="jb-card-cv"><AppIcon name="doc" /> {{ cvNames.get(x.cv_id) }}</span>
+          </span>
+        </button>
+        <div class="jb-card-actions">
+          <span v-if="readonly" class="jb-status" :data-s="x.status">{{ j.statuses[x.status] }}</span>
+          <select v-else class="jb-status" :data-s="x.status" :value="x.status" :aria-label="j.status" @change="setStatus(x, ($event.target as HTMLSelectElement).value as JobStatus)">
+            <option v-for="s in JOB_STATUSES" :key="s" :value="s">{{ j.statuses[s] }}</option>
+          </select>
+          <a v-if="x.url" :href="safeUrl(x.url)" target="_blank" rel="noopener noreferrer" class="tp-icon-btn sm" :title="j.open" :aria-label="j.open"><AppIcon name="arrow" /></a>
+        </div>
+      </li>
+    </ul>
+    <div class="jb-table-wrap">
       <table class="jb-table">
         <thead>
           <tr>
@@ -311,13 +428,15 @@ async function copyPrompt() {
             <td class="jb-company">
               <b>{{ x.company }}</b>
               <AppIcon v-if="x.via === JOB_VIA_CLAUDE" name="bot" class="jb-claude-mark" :title="j.byClaude" :aria-label="j.byClaude" />
+              <span v-if="addedBy(x)" class="jb-by" :title="j.share.addedBy.replace('{name}', addedBy(x))">+ {{ addedBy(x) }}</span>
             </td>
             <td class="jb-position">{{ x.position }}</td>
             <td class="jb-num">{{ salaryText(x) }}</td>
             <td><span v-if="x.work_format" class="jb-chip">{{ j.formats[x.work_format] }}</span></td>
             <td class="jb-muted">{{ x.location }}</td>
             <td @click.stop>
-              <select class="jb-status" :data-s="x.status" :value="x.status" :aria-label="j.status" @change="setStatus(x, ($event.target as HTMLSelectElement).value as JobStatus)">
+              <span v-if="readonly" class="jb-status" :data-s="x.status">{{ j.statuses[x.status] }}</span>
+              <select v-else class="jb-status" :data-s="x.status" :value="x.status" :aria-label="j.status" @change="setStatus(x, ($event.target as HTMLSelectElement).value as JobStatus)">
                 <option v-for="s in JOB_STATUSES" :key="s" :value="s">{{ j.statuses[s] }}</option>
               </select>
             </td>
@@ -331,6 +450,7 @@ async function copyPrompt() {
         </tbody>
       </table>
     </div>
+    </template>
 
     <div v-if="form" class="tm-overlay" @click.self="form = null">
       <form class="tm" role="dialog" aria-modal="true" :aria-label="j.job" @submit.prevent="saveForm()">
@@ -338,6 +458,8 @@ async function copyPrompt() {
           <h2>{{ form.id ? form.company : j.newJob }}</h2>
           <button type="button" class="tp-icon-btn sm" :aria-label="p.close" @click="form = null"><AppIcon name="close" /></button>
         </header>
+        <!-- Someone else's application: shown, not editable -->
+        <fieldset class="jb-fieldset" :disabled="readonly">
         <div class="tm-row">
           <label class="tp-field"><span>{{ j.company }}</span><input v-model="form.company" required maxlength="160"></label>
           <label class="tp-field"><span>{{ j.position }}</span><input v-model="form.position" required maxlength="160"></label>
@@ -384,8 +506,12 @@ async function copyPrompt() {
           <label class="tp-field"><span>{{ j.contact }}</span><input v-model="form.contact" maxlength="200" :placeholder="j.contactPh"></label>
         </div>
         <label class="tp-field"><span>{{ j.note }}</span><textarea v-model="form.note" rows="3" maxlength="10000" /></label>
-        <footer class="tm-foot">
-          <button v-if="form.id" type="button" class="btn btn-sm tm-delete" :class="{ sure: confirmDelete }" @click="removeJob"><AppIcon name="trash" /> {{ confirmDelete ? p.sure : p.delete }}</button>
+        </fieldset>
+        <footer v-if="readonly" class="tm-foot">
+          <div class="tm-foot-right"><button type="button" class="btn btn-ghost btn-sm" @click="form = null">{{ p.close }}</button></div>
+        </footer>
+        <footer v-else class="tm-foot">
+          <button v-if="form.id && !others" type="button" class="btn btn-sm tm-delete" :class="{ sure: confirmDelete }" @click="removeJob"><AppIcon name="trash" /> {{ confirmDelete ? p.sure : p.delete }}</button>
           <div class="tm-foot-right">
             <button type="button" class="btn btn-ghost btn-sm" @click="form = null">{{ p.cancel }}</button>
             <button class="btn btn-primary btn-sm">{{ p.save }}</button>
@@ -472,11 +598,56 @@ async function copyPrompt() {
 .jb-cv-actions { display: flex; align-items: center; gap: 4px; }
 .jb-cv-actions .tm-delete { margin-left: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Whose job search + sharing */
+.jb-owners { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.jb-owners button {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 14px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2); font: inherit; font-weight: 800; font-size: .86rem;
+}
+.jb-owners button .ico { width: 16px; height: 16px; }
+.jb-owners button.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.jb-readonly { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: rgba(91, 75, 255, .1); color: var(--ink-2); font-size: .88rem; font-weight: 700; }
+.jb-readonly .ico { flex: none; width: 16px; height: 16px; color: var(--accent); }
+.jb-share summary small { margin-left: auto; color: var(--muted); font-weight: 700; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-share-list { display: grid; gap: 8px; margin-top: 10px; }
+.jb-share-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.jb-share-list small { color: var(--muted); font-weight: 600; }
+.jb-share-list b { min-width: 90px; color: var(--ink); }
+.jb-levels { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+.jb-levels button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.jb-levels button.on { background: var(--accent); color: #fff; }
+.jb-readonly.help { background: rgba(25, 195, 166, .12); }
+.jb-readonly.help .ico { color: #0E9F85; }
+.jb-by { flex: none; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: rgba(25, 195, 166, .14); color: #0E9F85; font-size: .7rem; font-weight: 800; white-space: nowrap; }
+.jb-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.jb-fieldset:disabled input, .jb-fieldset:disabled select, .jb-fieldset:disabled textarea { opacity: 1; color: var(--ink); cursor: default; }
+/* Cards: shown instead of the table on narrow screens */
+.jb-cards { display: none; gap: 8px; }
+.jb-card { display: grid; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.jb-card.rejected .jb-card-main { opacity: .55; }
+.jb-card-main { display: grid; gap: 4px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.jb-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.jb-card-top b { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-card-top .jb-claude-mark { flex: none; margin-left: 0; }
+.jb-card-top small { margin-left: auto; flex: none; color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+.jb-card-pos { color: var(--ink-2); font-size: .9rem; line-height: 1.35; overflow-wrap: anywhere; }
+.jb-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: .8rem; font-weight: 600; }
+.jb-card-cv { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-card-cv .ico { flex: none; width: 13px; height: 13px; }
+.jb-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+span.jb-status { display: inline-flex; align-items: center; padding: 0 12px; cursor: default; }
+@media (max-width: 900px) {
+  .jb-cards { display: grid; }
+  .jb-table-wrap { display: none; }
+  .jb-cv-list { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+}
 @media (max-width: 640px) {
   .jb-filters { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scrollbar-width: none; }
   .jb-filters button { flex: none; }
   .jb-filters-gap { flex: none; width: 8px; }
-  .jb-table-wrap { margin-inline: -16px; border-radius: 0; border-inline: 0; }
-  .jb-company { position: sticky; left: 0; background: var(--surface); }
+  .jb-salary { grid-template-columns: 1fr; }
+  .jb-cvs { padding: 12px; }
+  .jb-cvs-head { flex-wrap: wrap; }
+  .jb-share summary small { display: none; }
 }
 </style>

@@ -9,7 +9,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .constants import CV_MEDIA_TYPES, JOB_STATUS_FOUND, JOB_STATUS_OFFER, JOB_STATUS_REJECTED, JOB_STATUSES_AFTER_INTERVIEW
-from .models import JobApplication, JobCv, User
+from .models import JobApplication, JobCv, JobShare, User
 
 LEGAL_FORM_ENDINGS = (
     ("spol", "s", "r", "o"), ("sp", "z", "o", "o"), ("s", "r", "o"), ("a", "s"), ("b", "v"), ("co", "ltd"),
@@ -76,6 +76,22 @@ def got_interview_after(status: str, got_interview: bool) -> bool:
 
 def cv_media_type(filename: str) -> str | None:
     return CV_MEDIA_TYPES.get(PurePath(filename).suffix.lower())
+
+
+async def access(db: AsyncSession, user: User, owner_id: int | None) -> tuple[User, bool] | None:
+    """Whose job search and whether this user may change it: their own (yes), of someone who shares it
+    with them (only if they help), else None."""
+    if owner_id is None or owner_id == user.id:
+        return user, True
+    share = await db.get(JobShare, (owner_id, user.id))
+    owner = await db.get(User, owner_id) if share is not None else None
+    return (owner, share.can_edit) if owner is not None else None
+
+
+async def visible_owner(db: AsyncSession, user: User, owner_id: int | None) -> User | None:
+    """Whose job search this user may see: their own, or of someone who shares it with them (None = not allowed)."""
+    found = await access(db, user, owner_id)
+    return found[0] if found else None
 
 
 async def own_cv(db: AsyncSession, user: User, cv_id: int) -> JobCv | None:

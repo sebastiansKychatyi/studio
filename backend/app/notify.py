@@ -34,6 +34,7 @@ log = logging.getLogger("push")
 LANGS = ("sk", "cs", "uk", "en")
 TEXT = {
     "sk": {
+        "jobAdded": "{name} ti pridal pozíciu", "jobStatus": "{name} zmenil stav pozície", "jobStatuses": {"found": "Nájdené", "applied": "Prihlásený", "interview": "Pohovor", "offer": "Ponuka", "rejected": "Zamietnuté"},
         "alarm": "Budík", "snooze": "Odložiť o 10 min", "stop": "Vypnúť", "reminder": "Pripomienka", "due": "Dnes je termín",
         "mention": "Spomenuli vás", "assign": "Pridelené vám", "bill": "Platba na dnes", "variable": "suma sa mení",
         "test": "Testovacie upozornenie", "testBody": "Upozornenia fungujú.",
@@ -41,6 +42,7 @@ TEXT = {
         "events": ("udalosť", "udalosti", "udalostí"), "deadlines": ("termín", "termíny", "termínov"), "bills": ("platba", "platby", "platieb"),
     },
     "cs": {
+        "jobAdded": "{name} ti přidal pozici", "jobStatus": "{name} změnil stav pozice", "jobStatuses": {"found": "Nalezeno", "applied": "Přihlášen", "interview": "Pohovor", "offer": "Nabídka", "rejected": "Zamítnuto"},
         "alarm": "Budík", "snooze": "Odložit o 10 min", "stop": "Vypnout", "reminder": "Připomínka", "due": "Dnes je termín",
         "mention": "Zmínili vás", "assign": "Přiděleno vám", "bill": "Platba na dnes", "variable": "částka se mění",
         "test": "Testovací oznámení", "testBody": "Oznámení fungují.",
@@ -48,6 +50,7 @@ TEXT = {
         "events": ("událost", "události", "událostí"), "deadlines": ("termín", "termíny", "termínů"), "bills": ("platba", "platby", "plateb"),
     },
     "uk": {
+        "jobAdded": "{name} додав тобі вакансію", "jobStatus": "{name} змінив статус вакансії", "jobStatuses": {"found": "Знайдено", "applied": "Відгукнувся", "interview": "Співбесіда", "offer": "Пропозиція", "rejected": "Відмова"},
         "alarm": "Будильник", "snooze": "Відкласти на 10 хв", "stop": "Вимкнути", "reminder": "Нагадування", "due": "Сьогодні дедлайн",
         "mention": "Вас згадали", "assign": "Вам призначено", "bill": "Сьогодні оплата", "variable": "сума змінюється",
         "test": "Тестове сповіщення", "testBody": "Сповіщення працюють.",
@@ -55,6 +58,7 @@ TEXT = {
         "events": ("подія", "події", "подій"), "deadlines": ("дедлайн", "дедлайни", "дедлайнів"), "bills": ("платіж", "платежі", "платежів"),
     },
     "en": {
+        "jobAdded": "{name} added a position for you", "jobStatus": "{name} changed a position's status", "jobStatuses": {"found": "Found", "applied": "Applied", "interview": "Interview", "offer": "Offer", "rejected": "Rejected"},
         "alarm": "Alarm", "snooze": "Snooze 10 min", "stop": "Turn off", "reminder": "Reminder", "due": "Due today",
         "mention": "You were mentioned", "assign": "Assigned to you", "bill": "Payment due today", "variable": "amount varies",
         "test": "Test notification", "testBody": "Notifications work.",
@@ -63,7 +67,7 @@ TEXT = {
     },
 }
 # Kinds a user can switch off in settings ("notify" key); alarms ignore quiet hours
-KINDS = ("alarms", "events", "due", "mentions", "assign", "bills", "summary", "evening", "classes", "study", "clients", "invoices", "timer")
+KINDS = ("alarms", "events", "due", "mentions", "assign", "bills", "summary", "evening", "classes", "study", "clients", "invoices", "timer", "jobs")
 # CRM and timer texts, per language
 CRM = {
     "sk": {"followup": "Ozvať sa", "due": "Splatnosť faktúry dnes", "late": "Faktúra po splatnosti", "timer": "Časovač stále beží", "running": "beží {h} h"},

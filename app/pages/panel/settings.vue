@@ -71,7 +71,7 @@ const version = useRuntimeConfig().public.appVersion
 
 // Notifications: this device's subscription + account-wide types and quiet hours (read by the server)
 const { permission, subscribed, serverReady, check, enable, disable, test } = usePush()
-const KINDS = ['alarms', 'events', 'classes', 'study', 'due', 'mentions', 'assign', 'bills', 'clients', 'invoices', 'timer'] as const
+const KINDS = ['alarms', 'events', 'classes', 'study', 'due', 'mentions', 'assign', 'bills', 'clients', 'invoices', 'timer', 'jobs'] as const
 // Invoice details (seller), used on the printable invoice; Slovak fields, all optional
 const INVOICE_FIELDS = ['name', 'address', 'ico', 'dic', 'icdph', 'register', 'iban', 'swift', 'bank', 'email', 'phone', 'note', 'prefix', 'dueDays'] as const
 const invoice = pref<Record<string, string>>('invoice', {})

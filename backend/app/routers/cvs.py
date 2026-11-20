@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..constants import CV_MAX_BYTES, CV_MEDIA_TYPES, CVS_PER_USER
 from ..db import get_db
-from ..jobs import CvStats, cv_media_type, cv_stats, own_cv
+from ..jobs import CvStats, cv_media_type, cv_stats, own_cv, visible_owner
 from ..models import JobCv, User
 from ..schemas import CvOut, CvPatch
 from ..security import current_user
@@ -42,9 +42,12 @@ async def _read_upload(request: Request) -> bytes:
 
 
 @router.get("", response_model=list[CvOut])
-async def list_cvs(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    stats = await cv_stats(db, user)
-    cvs = (await db.scalars(select(JobCv).where(JobCv.user_id == user.id).order_by(JobCv.created_at.desc(), JobCv.id.desc()))).all()
+async def list_cvs(owner: int | None = Query(None), user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    who = await visible_owner(db, user, owner)  # someone else's CVs only if they share their job search
+    if who is None:
+        raise HTTPException(404, "Not shared with you")
+    stats = await cv_stats(db, who)
+    cvs = (await db.scalars(select(JobCv).where(JobCv.user_id == who.id).order_by(JobCv.created_at.desc(), JobCv.id.desc()))).all()
     return [_cv_out(cv, stats.get(cv.id, NO_STATS)) for cv in cvs]
 
 
@@ -88,7 +91,9 @@ async def delete_cv(cv_id: int, user: User = Depends(current_user), db: AsyncSes
 
 @router.get("/{cv_id}/file")
 async def download_cv(cv_id: int, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    cv = await _own(db, user, cv_id)
+    cv = await db.get(JobCv, cv_id)
+    if cv is None or await visible_owner(db, user, cv.user_id) is None:
+        raise HTTPException(404, "CV not found")
     data = await db.scalar(select(JobCv.data).where(JobCv.id == cv.id))
     disposition = f"inline; filename*=UTF-8''{quote(cv.filename)}"
     return Response(data, media_type=cv.media_type, headers={"Content-Disposition": disposition, "Cache-Control": "private, no-store"})

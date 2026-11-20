@@ -42,6 +42,8 @@ ADDED_COLUMNS = [
     # Assistant chats (old messages belong to the assistant chat, see assistant.main_chat)
     ("assistant_messages", "chat_id", "INTEGER REFERENCES assistant_chats(id) ON DELETE CASCADE"),
     ("telegram_links", "current_chat", "INTEGER REFERENCES assistant_chats(id) ON DELETE SET NULL"),
+    # Job search helpers (see JobShare)
+    ("job_applications", "added_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL"),
 ]
 
 
