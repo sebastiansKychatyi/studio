@@ -26,6 +26,7 @@ const nav = computed(() => [
   { to: localePath('/panel/clients'), icon: 'briefcase', label: p.value.nav.clients },
   { to: localePath('/panel/jobs'), icon: 'search', label: p.value.nav.jobs },
   { to: localePath('/panel/time'), icon: 'clock', label: p.value.nav.time },
+  { to: localePath('/panel/working-hours'), icon: 'qr', label: p.value.nav.workHours, beta: true },
   { to: localePath('/panel/alarms'), icon: 'alarm', label: p.value.nav.alarms },
   { to: localePath('/panel/expenses'), icon: 'wallet', label: p.value.nav.expenses },
   { to: localePath('/panel/income'), icon: 'income', label: p.value.nav.income },
@@ -170,7 +171,7 @@ watch(() => route.path, () => (sheet.value = false))
 
       <nav class="tp-nav" :aria-label="p.menu">
         <NuxtLink v-for="n in nav" :key="n.to" :to="n.to" :class="{ active: route.path === n.to, 'in-tabs': inTabs(n.to) }">
-          <AppIcon :name="n.icon" /><span>{{ n.label }}</span>
+          <AppIcon :name="n.icon" /><span>{{ n.label }}</span><small v-if="'beta' in n" class="tp-beta">{{ p.workHours.beta }}</small>
           <b v-if="n.icon === 'tasks' && mentions.length" class="tp-badge" :title="p.kanban.forMe">{{ mentions.length }}</b>
         </NuxtLink>
       </nav>
@@ -263,6 +264,8 @@ watch(() => route.path, () => (sheet.value = false))
   margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center;
   background: var(--accent); color: #fff; font-size: .72rem; font-weight: 800; animation: tpUp .4s var(--ease) both;
 }
+.tp-beta { padding: 1px 6px; border-radius: 999px; background: rgba(91, 75, 255, .14); color: var(--accent); font-size: .64rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.tp-nav a.active .tp-beta { background: rgba(255, 255, 255, .16); color: #fff; }
 .tp-side-foot { margin-top: auto; display: grid; gap: 14px; }
 .tp-me { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
 .tp-me-name { display: grid; line-height: 1.25; min-width: 0; }

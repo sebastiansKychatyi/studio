@@ -3,7 +3,13 @@
 const { t, cfg } = useSite()
 const { locale } = useI18n()
 const localePath = useLocalePath()
+const route = useRoute()
 const { user, refresh, login } = useTeam()
+const PANEL_PATH = /^\/[a-z]{2}\/panel(?:[/?]|$)/
+const afterLogin = () => {
+  const next = typeof route.query.next === 'string' ? route.query.next : ''
+  return PANEL_PATH.test(next) ? next : localePath('/panel')
+}
 
 const p = computed(() => t.value.panel)
 const form = reactive({ username: '', password: '' })
@@ -20,7 +26,7 @@ useHead(() => ({
 
 // Already signed in → straight to the panel
 onMounted(async () => {
-  if (user.value ?? (await refresh())) navigateTo(localePath('/panel'))
+  if (user.value ?? (await refresh())) navigateTo(afterLogin())
 })
 
 async function submit() {
@@ -29,7 +35,7 @@ async function submit() {
   error.value = ''
   try {
     await login(form.username.trim(), form.password)
-    await navigateTo(localePath('/panel'))
+    await navigateTo(afterLogin())
   } catch (e) {
     const s = httpStatus(e)
     error.value = s === 401 || s === 422 ? p.value.errorAuth : s === 429 ? p.value.errorLimit : p.value.errorServer

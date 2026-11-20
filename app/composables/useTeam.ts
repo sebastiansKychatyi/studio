@@ -133,6 +133,13 @@ export interface JobDuplicate { id: number; company: string; position: string; s
 export const API_KEY_SCOPES = ['jobs', 'full'] as const
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]
 export interface TeamApiKey { id: number; name: string; scope: ApiKeyScope; hint: string; created_at: string; last_used_at: string | null }
+export const WORK_SCAN_QUERY = 'scan'
+export const WORK_SCAN_RESULTS = ['in', 'out', 'already_in', 'not_in'] as const
+export type WorkScanResult = (typeof WORK_SCAN_RESULTS)[number]
+export interface WorkShift { id: number; user_id: number; start: string; end: string | null; edited: boolean; note: string }
+export interface WorkShifts { shifts: WorkShift[]; open: WorkShift[] }
+export interface WorkScan { result: WorkScanResult; shift: WorkShift | null }
+export interface WorkCodes { code_in: string; code_out: string }
 // 125 → "2:05"
 export const hm = (minutes: number) => `${Math.floor(minutes / 60)}:${String(Math.floor(minutes % 60)).padStart(2, '0')}`
 

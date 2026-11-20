@@ -1197,3 +1197,49 @@ class ApiKeyCreatedOut(ApiKeyOut):
 
 # Forward references (TodayOut lists types defined after it)
 TodayOut.model_rebuild()
+
+
+WorkScanResult = Literal["in", "out", "already_in", "not_in"]
+WorkNote = Field("", max_length=300)
+
+
+class WorkCodesOut(BaseModel):
+    code_in: str
+    code_out: str
+
+
+class WorkScanIn(BaseModel):
+    token: str = Field(min_length=8, max_length=64)
+
+
+class WorkShiftOut(Orm):
+    id: int
+    user_id: int
+    start: datetime
+    end: datetime | None
+    edited: bool
+    note: str
+
+    _utc = field_validator("start", "end")(_as_utc)
+
+
+class WorkScanOut(BaseModel):
+    result: WorkScanResult
+    shift: WorkShiftOut | None
+
+
+class WorkShiftsOut(BaseModel):
+    shifts: list[WorkShiftOut]
+    open: list[WorkShiftOut]
+
+
+class WorkShiftIn(BaseModel):
+    start: datetime
+    end: datetime
+    note: str = WorkNote
+
+
+class WorkShiftPatch(BaseModel):
+    start: datetime | None = None
+    end: datetime | None = None
+    note: str | None = Field(None, max_length=300)

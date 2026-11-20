@@ -79,6 +79,8 @@ class ToolScopeTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS_DB_DEPS, "needs aiosqlite and httpx")
 class ApiCase(unittest.IsolatedAsyncioTestCase):
+    ROUTER_NAMES = ("cvs", "jobs", "api_keys", "clients", "mcp")
+
     async def asyncSetUp(self):
         import httpx
         from fastapi import FastAPI
@@ -88,7 +90,6 @@ class ApiCase(unittest.IsolatedAsyncioTestCase):
         from app.config import settings
         from app.db import get_db
         from app.models import Base, Session, User
-        from app.routers import api_keys, clients, cvs, jobs, mcp
         from app.security import _now, _sha
 
         self.engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
@@ -101,8 +102,8 @@ class ApiCase(unittest.IsolatedAsyncioTestCase):
                 yield db
 
         app = FastAPI()
-        for router in (cvs.router, jobs.router, api_keys.router, clients.router, mcp.router):
-            app.include_router(router, prefix=API_PREFIX)
+        for name in self.ROUTER_NAMES:
+            app.include_router(importlib.import_module(f"app.routers.{name}").router, prefix=API_PREFIX)
         app.dependency_overrides[get_db] = test_db
 
         async with session_factory() as db:
