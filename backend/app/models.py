@@ -516,6 +516,8 @@ class TelegramLink(Base):
     linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Chat that new Telegram messages go to (empty = the assistant)
     current_chat: Mapped[int | None] = mapped_column(ForeignKey("assistant_chats.id", ondelete="SET NULL"))
+    # Claude Code project that plain Telegram messages go to as tasks (empty = the chat above)
+    code_project: Mapped[int | None] = mapped_column(ForeignKey("code_projects.id", ondelete="SET NULL"))
 
 
 class AssistantChat(Base):
@@ -650,3 +652,39 @@ class WorkShift(Base):
     note: Mapped[str] = mapped_column(String(300), server_default="", default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CodeProject(Base):
+    """A project where the user runs Claude Code with the Telegram bridge (code_bridge.py); seen = last contact."""
+
+    __tablename__ = "code_projects"
+    __table_args__ = (UniqueConstraint("user_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    host: Mapped[str] = mapped_column(String(60), server_default="", default="")
+    listening: Mapped[bool] = mapped_column(Boolean, server_default="false", default=False)  # a session takes tasks right away (channel)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CodeMessage(Base):
+    """One message between Claude Code and Telegram.
+
+    out (from Claude): notify, ask (waits for answer), permission (allow / deny a tool).
+    in (from the user): task; status pending until a Claude Code session of the project takes it.
+    """
+
+    __tablename__ = "code_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("code_projects.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    text: Mapped[str] = mapped_column(Text)
+    options: Mapped[str] = mapped_column(Text, server_default="[]", default="[]")  # JSON list of answer buttons
+    status: Mapped[str] = mapped_column(String(10), server_default="pending", default="pending", index=True)
+    answer: Mapped[str | None] = mapped_column(Text)
+    tg_message_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

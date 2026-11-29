@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import settings
-from .constants import API_KEY_PREFIX, API_KEY_SCOPE_FULL, JOBS_PATH
+from .constants import API_KEY_PREFIX, API_KEY_SCOPE_CODE, API_KEY_SCOPE_FULL, CODE_PATH, JOBS_PATH
 from .db import get_db
 from .models import ApiKey, Session, User
 from .sync import as_utc
@@ -100,7 +100,10 @@ async def api_key_owner(db: AsyncSession, token: str) -> tuple[ApiKey, User] | N
 
 
 def scope_allows(scope: str, path: str) -> bool:
-    return scope == API_KEY_SCOPE_FULL or path == JOBS_PATH or path.startswith(f"{JOBS_PATH}/")
+    if scope == API_KEY_SCOPE_FULL:
+        return True
+    base = CODE_PATH if scope == API_KEY_SCOPE_CODE else JOBS_PATH
+    return path == base or path.startswith(f"{base}/")
 
 
 async def cookie_session_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
@@ -120,7 +123,7 @@ async def optional_user(request: Request, db: AsyncSession = Depends(get_db)) ->
         raise HTTPException(401, "Invalid API key")
     key, owner = found
     if not scope_allows(key.scope, request.url.path):
-        raise HTTPException(403, "This API key only gives access to /jobs")
+        raise HTTPException(403, f"This API key only gives access to /{key.scope}")
     return owner
 
 

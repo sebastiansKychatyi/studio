@@ -130,7 +130,7 @@ export const CV_FILE_TYPES = '.pdf,.doc,.docx,.odt'
 export const CV_MAX_BYTES = 5 * 1024 * 1024
 export interface TeamCv { id: number; name: string; filename: string; size: number; note: string; created_at: string; sent: number; interviews: number; offers: number; rejected: number }
 export interface JobDuplicate { id: number; company: string; position: string; status: JobStatus; applied_on: string }
-export const API_KEY_SCOPES = ['jobs', 'full'] as const
+export const API_KEY_SCOPES = ['jobs', 'full', 'code'] as const
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]
 export interface TeamApiKey { id: number; name: string; scope: ApiKeyScope; hint: string; created_at: string; last_used_at: string | null }
 export const WORK_SCAN_QUERY = 'scan'

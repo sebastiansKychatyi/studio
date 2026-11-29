@@ -21,7 +21,7 @@ import urllib.request
 from datetime import date, timedelta
 from typing import Any
 
-from .constants import API_KEY_SCOPE_JOBS, JOB_STATUSES, JOB_VIA_CLAUDE, SALARY_PERIODS, WORK_FORMATS
+from .constants import API_KEY_SCOPE_CODE, API_KEY_SCOPE_JOBS, JOB_STATUSES, JOB_VIA_CLAUDE, SALARY_PERIODS, WORK_FORMATS
 
 PROTOCOL = "2025-06-18"
 DATE = {"type": "string", "description": "YYYY-MM-DD"}
@@ -342,7 +342,9 @@ CONFIRMED_IN_PANEL_TOOLS = frozenset({"propose_change"})
 
 
 def tools_for_api_key(scope: str) -> frozenset[str]:
-    return JOB_TOOLS if scope == API_KEY_SCOPE_JOBS else frozenset(TOOLS) - CONFIRMED_IN_PANEL_TOOLS
+    if scope == API_KEY_SCOPE_JOBS:
+        return JOB_TOOLS
+    return frozenset() if scope == API_KEY_SCOPE_CODE else frozenset(TOOLS) - CONFIRMED_IN_PANEL_TOOLS
 
 
 def allowed_tools() -> frozenset[str]:

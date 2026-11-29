@@ -225,8 +225,14 @@ async def _lang(db: AsyncSession, user: User | None, tg_lang: str | None) -> str
     return code if code in LANGS else ("uk" if code == "ru" else "sk")
 
 
+def _help(t: dict, lang: str) -> str:
+    from .code_bridge import TEXT as CODE
+
+    return f"{t['help']}\n{CODE[lang]['help']}"
+
+
 async def handle_update(db: AsyncSession, upd: dict, api: Call = call) -> None:
-    from . import assistant
+    from . import assistant, code_bridge
 
     if "callback_query" in upd:
         await _callback(db, upd["callback_query"], api)
@@ -237,7 +243,8 @@ async def handle_update(db: AsyncSession, upd: dict, api: Call = call) -> None:
         return  # groups are ignored: one private chat per user
     chat_id, text = chat["id"], (msg.get("text") or "").strip()
     user = await _user_of_chat(db, chat_id)
-    t = TEXT[await _lang(db, user, (msg.get("from") or {}).get("language_code"))]
+    lang = await _lang(db, user, (msg.get("from") or {}).get("language_code"))
+    t = TEXT[lang]
 
     if text.startswith("/start"):
         code = text[6:].strip()
@@ -246,7 +253,7 @@ async def handle_update(db: AsyncSession, upd: dict, api: Call = call) -> None:
             t = TEXT[await _lang(db, user, None)] if user else t
             await send(chat_id, t[key].format(name=html.escape(user.name or user.username)) if user else t[key], None, api)
         else:
-            await send(chat_id, t["help"] if user else t["notLinked"], None, api)
+            await send(chat_id, _help(t, lang) if user else t["notLinked"], None, api)
         return
     if user is None:
         await send(chat_id, t["notLinked"], None, api)
@@ -256,10 +263,16 @@ async def handle_update(db: AsyncSession, upd: dict, api: Call = call) -> None:
         await send(chat_id, t["unlinked"], None, api)
         return
     if text == "/help":
-        await send(chat_id, t["help"], None, api)
+        await send(chat_id, _help(t, lang), None, api)
         return
     if not text:
         await send(chat_id, t["onlyText"], None, api)
+        return
+    # Claude Code bridge: a reply to its message, /projects, /task, text while a project is chosen
+    reply_to = (msg.get("reply_to_message") or {}).get("message_id")
+    if reply_to and await code_bridge.on_reply(db, user, chat_id, reply_to, text, api):
+        return
+    if await code_bridge.on_text(db, user, chat_id, text, api):
         return
     if text == "/chats":
         await _list_chats(db, user, chat_id, t, api)
@@ -302,7 +315,7 @@ async def _current(db: AsyncSession, user: User):
 async def _switch(db: AsyncSession, user: User, chat_id: int | None) -> None:
     row = await db.get(TelegramLink, user.id)
     if row is not None:
-        row.current_chat = chat_id
+        row.current_chat, row.code_project = chat_id, None  # leaves a chosen Claude Code project
         await db.commit()
 
 
@@ -319,7 +332,7 @@ async def _list_chats(db: AsyncSession, user: User, chat_id: int, t: dict, api: 
 
 
 async def _callback(db: AsyncSession, q: dict, api: Call) -> None:
-    from . import assistant, notify as push
+    from . import assistant, code_bridge, notify as push
 
     chat_id = ((q.get("message") or {}).get("chat") or {}).get("id")
     user = await _user_of_chat(db, chat_id) if chat_id else None
@@ -338,6 +351,8 @@ async def _callback(db: AsyncSession, q: dict, api: Call) -> None:
             await _switch(db, user, None if chat.kind == "assistant" else chat.id)
             note = t["now"].format(title=t["assistant"] if chat.kind == "assistant" else f"💬 {chat.title}")
             await send(chat_id, html.escape(note), None, api)
+    elif user is not None and parts[0] == "k":
+        note = await code_bridge.on_callback(db, user, chat_id, parts, api)
     elif user is not None and parts[0] == "z" and len(parts) == 2 and parts[1].isdigit():
         alarm = await db.get(Alarm, int(parts[1]))
         if alarm is not None and alarm.user_id == user.id:

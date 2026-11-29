@@ -1084,7 +1084,7 @@ JobStatus = Literal["found", "applied", "interview", "offer", "rejected"]
 WorkFormat = Literal["", "remote", "hybrid", "office"]
 SalaryPeriod = Literal["hour", "month", "year"]
 JobVia = Literal["panel", "claude"]
-ApiKeyScope = Literal["jobs", "full"]
+ApiKeyScope = Literal["jobs", "full", "code"]
 CurrencyCode = Field("EUR", pattern=r"^[A-Z]{3}$")
 
 

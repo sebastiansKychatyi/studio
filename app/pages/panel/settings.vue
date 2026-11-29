@@ -162,7 +162,7 @@ async function disconnectClaude() {
 
 const apiKeys = ref<TeamApiKey[]>([])
 const keyForm = reactive({ name: '', scope: 'jobs' as ApiKeyScope })
-const newKey = ref<{ token: string; command: string } | null>(null)
+const newKey = ref<{ token: string; command: string; bridge: boolean } | null>(null)
 const keyBusy = ref(false)
 const revokeId = ref<number | null>(null)
 const copiedText = ref('')
@@ -171,11 +171,13 @@ const CONFIRM_FOR_MS = 3000
 const loadApiKeys = () => api<TeamApiKey[]>('/api-keys').then((list) => (apiKeys.value = list)).catch(() => {})
 onMounted(loadApiKeys)
 const claudeMcpCommand = (token: string) => `claude mcp add --transport http duo-studio ${location.origin}/api/team/mcp --header "Authorization: Bearer ${token}"`
+// Claude Code ⇄ Telegram bridge (public/claude/studio-cc.py); on Windows use python instead of python3
+const bridgeCommand = (token: string) => `curl -fsSL ${location.origin}/claude/studio-cc.py -o studio-cc.py && python3 studio-cc.py install --url ${location.origin} --key ${token}`
 async function createApiKey() {
   keyBusy.value = true
   try {
     const created = await api<TeamApiKey & { token: string }>('/api-keys', { method: 'POST', body: { name: keyForm.name.trim(), scope: keyForm.scope } })
-    newKey.value = { token: created.token, command: claudeMcpCommand(created.token) }
+    newKey.value = created.scope === 'code' ? { token: created.token, command: bridgeCommand(created.token), bridge: true } : { token: created.token, command: claudeMcpCommand(created.token), bridge: false }
     keyForm.name = ''
     await loadApiKeys()
   } catch {
@@ -385,7 +387,7 @@ function openBoard(id: number) {
             <code>{{ newKey.token }}</code>
             <button type="button" class="btn btn-ghost btn-sm" @click="copyText(newKey.token)"><AppIcon :name="copiedText === newKey.token ? 'check' : 'copy'" /> {{ copiedText === newKey.token ? st.apiKeys.copied : st.apiKeys.copy }}</button>
           </div>
-          <span>{{ st.apiKeys.command }}</span>
+          <span>{{ newKey.bridge ? st.apiKeys.bridge : st.apiKeys.command }}</span>
           <div class="st-copyrow">
             <code>{{ newKey.command }}</code>
             <button type="button" class="btn btn-ghost btn-sm" @click="copyText(newKey.command)"><AppIcon :name="copiedText === newKey.command ? 'check' : 'copy'" /> {{ copiedText === newKey.command ? st.apiKeys.copied : st.apiKeys.copy }}</button>
