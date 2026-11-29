@@ -148,6 +148,44 @@ class BridgeTest(base.DbCase):
             await telegram.handle_update(self.db, self.msg("hello"), self.api)
         self.assertEqual(await code_bridge.take_tasks(self.db, self.roman, theirs), [])
 
+    async def test_not_understood_text_is_offered_to_recent_projects(self):
+        from app.models import AssistantMessage
+
+        p = await code_bridge.project(self.db, self.seb, "studio")
+        chat = await base.assistant.main_chat(self.db, self.seb.id)
+        noclaude = base.assistant.TEXT["sk"]["noClaude"]
+
+        async def fake_handle(db, user, text, via, chat=None, **kw):
+            db.add(AssistantMessage(user_id=user.id, chat_id=chat.id, role="user", via=via, text=text))
+            reply = AssistantMessage(user_id=user.id, chat_id=chat.id, role="assistant", via=via, text=noclaude)
+            db.add(reply)
+            await db.commit()
+            return reply
+
+        with mock.patch.object(base.assistant, "handle", side_effect=fake_handle):
+            await telegram.handle_update(self.db, self.msg("запушь на гитхаб"), self.api)
+        self.assertEqual(self.texts()[-1], T["forward"])
+        data = self.sent[-1][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        self.assertTrue(data.startswith("kf:") and data.endswith(f":{p.id}"))
+        await telegram.handle_update(self.db, self.press(data), self.api)
+        self.assertEqual([t.text for t in await code_bridge.take_tasks(self.db, self.seb, p)], ["запушь на гитхаб"])
+        self.assertIsNotNone(chat)
+
+    async def test_not_understood_without_projects_keeps_the_answer(self):
+        from app.models import AssistantMessage
+
+        noclaude = base.assistant.TEXT["sk"]["noClaude"]
+
+        async def fake_handle(db, user, text, via, chat=None, **kw):
+            reply = AssistantMessage(user_id=user.id, chat_id=chat.id, role="assistant", via=via, text=noclaude)
+            db.add(reply)
+            await db.commit()
+            return reply
+
+        with mock.patch.object(base.assistant, "handle", side_effect=fake_handle):
+            await telegram.handle_update(self.db, self.msg("blabla"), self.api)
+        self.assertEqual(self.texts()[-1], noclaude)
+
 
 class ScopeTest(unittest.TestCase):
     def test_code_keys_only_reach_the_bridge(self):

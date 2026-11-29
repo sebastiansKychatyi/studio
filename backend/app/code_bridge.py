@@ -16,7 +16,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import CodeMessage, CodeProject, TelegramLink, User
+from .models import AssistantMessage, CodeMessage, CodeProject, TelegramLink, User
 from .sync import as_utc, utcnow
 
 KINDS_OUT = ("notify", "ask", "permission")
@@ -25,6 +25,7 @@ PENDING, ANSWERED, DELIVERED, EXPIRED = "pending", "answered", "delivered", "exp
 LIVE = timedelta(minutes=2)  # a listening session asks for tasks at least every ~30 s
 MAX_OPTIONS = 8
 PROJECTS_SHOWN = 20
+FORWARD_TO = 3  # recent projects offered when the assistant did not understand a message
 
 TEXT = {
     "sk": {
@@ -33,7 +34,7 @@ TEXT = {
         "sent": "📨 Úloha poslaná do {name}.", "queued": "📥 Úloha čaká v {name} — Claude ju dostane, keď sa tam spustí alebo dokončí prácu.",
         "answered": "✅ Odpoveď poslaná do {name}.", "allow": "✅ Povoliť", "deny": "✖ Zamietnuť", "allowed": "Povolené", "denied": "Zamietnuté",
         "asks": "pýta sa", "wants": "chce spustiť", "replyHint": "Odpovedz na túto správu (Reply) alebo stlač tlačidlo.",
-        "taskUsage": "Použitie: /task projekt text úlohy", "noProject": "Projekt {name} nepoznám. /projects — zoznam.", "late": "Už neplatí",
+        "forward": "Asistent tomu nerozumel. Poslať to ako úlohu pre Claude Code?", "taskUsage": "Použitie: /task projekt text úlohy", "noProject": "Projekt {name} nepoznám. /projects — zoznam.", "late": "Už neplatí",
         "help": "/projects — Claude Code projekty · /task projekt text — úloha · Reply na správu Claude — odpoveď alebo nová úloha.",
     },
     "cs": {
@@ -42,7 +43,7 @@ TEXT = {
         "sent": "📨 Úkol poslán do {name}.", "queued": "📥 Úkol čeká v {name} — Claude ho dostane, až se tam spustí nebo dokončí práci.",
         "answered": "✅ Odpověď poslána do {name}.", "allow": "✅ Povolit", "deny": "✖ Zamítnout", "allowed": "Povoleno", "denied": "Zamítnuto",
         "asks": "se ptá", "wants": "chce spustit", "replyHint": "Odpověz na tuto zprávu (Reply) nebo stiskni tlačítko.",
-        "taskUsage": "Použití: /task projekt text úkolu", "noProject": "Projekt {name} neznám. /projects — seznam.", "late": "Už neplatí",
+        "forward": "Asistent tomu nerozuměl. Poslat to jako úkol pro Claude Code?", "taskUsage": "Použití: /task projekt text úkolu", "noProject": "Projekt {name} neznám. /projects — seznam.", "late": "Už neplatí",
         "help": "/projects — Claude Code projekty · /task projekt text — úkol · Reply na zprávu Claude — odpověď nebo nový úkol.",
     },
     "uk": {
@@ -51,7 +52,7 @@ TEXT = {
         "sent": "📨 Завдання надіслано в {name}.", "queued": "📥 Завдання чекає в {name} — Claude отримає його, коли там запуститься або закінчить роботу.",
         "answered": "✅ Відповідь надіслано в {name}.", "allow": "✅ Дозволити", "deny": "✖ Відхилити", "allowed": "Дозволено", "denied": "Відхилено",
         "asks": "питає", "wants": "хоче виконати", "replyHint": "Дай відповідь на це повідомлення (Reply) або натисни кнопку.",
-        "taskUsage": "Як: /task проєкт текст завдання", "noProject": "Проєкт {name} не знайдено. /projects — список.", "late": "Вже неактуально",
+        "forward": "Асистент не зрозумів. Надіслати це як завдання для Claude Code?", "taskUsage": "Як: /task проєкт текст завдання", "noProject": "Проєкт {name} не знайдено. /projects — список.", "late": "Вже неактуально",
         "help": "/projects — проєкти Claude Code · /task проєкт текст — завдання · Reply на повідомлення Claude — відповідь або нове завдання.",
     },
     "en": {
@@ -60,7 +61,7 @@ TEXT = {
         "sent": "📨 Task sent to {name}.", "queued": "📥 Task waits in {name} — Claude gets it when a session starts there or finishes its work.",
         "answered": "✅ Answer sent to {name}.", "allow": "✅ Allow", "deny": "✖ Deny", "allowed": "Allowed", "denied": "Denied",
         "asks": "asks", "wants": "wants to run", "replyHint": "Reply to this message or press a button.",
-        "taskUsage": "Usage: /task project task text", "noProject": "No project {name}. /projects — the list.", "late": "No longer valid",
+        "forward": "The assistant did not get that. Send it to Claude Code as a task?", "taskUsage": "Usage: /task project task text", "noProject": "No project {name}. /projects — the list.", "late": "No longer valid",
         "help": "/projects — Claude Code projects · /task project text — a task · Reply to a Claude message — an answer or a new task.",
     },
 }
@@ -337,3 +338,28 @@ async def on_callback(db: AsyncSession, user: User, chat_id: int, parts: list[st
         note = t["late"]
     await _drop_buttons(db, user, msg, api)
     return note
+
+
+async def offer_forward(db: AsyncSession, user: User, chat_id: int, answer_id: int, api) -> bool:
+    """The assistant did not understand a message: offer it to the recent Claude Code projects instead. False = none."""
+    from . import telegram
+
+    asked = await db.scalar(select(AssistantMessage).where(AssistantMessage.user_id == user.id, AssistantMessage.role == "user", AssistantMessage.id < answer_id)
+                            .order_by(AssistantMessage.id.desc()))
+    projects = (await _projects(db, user))[:FORWARD_TO]
+    if asked is None or not projects:
+        return False
+    t = TEXT[await _lang(db, user)]
+    rows = [[{"text": f"🤖 → {p.name}"[:60], "callback_data": f"kf:{asked.id}:{p.id}"}] for p in projects]
+    await _send(chat_id, t["forward"], api, telegram.keyboard(rows))
+    return True
+
+
+async def forward(db: AsyncSession, user: User, chat_id: int, message_id: int, asked_id: int, project_id: int, api) -> str:
+    """Button of offer_forward: the message becomes a task of that project (once)."""
+    asked, p = await db.get(AssistantMessage, asked_id), await db.get(CodeProject, project_id)
+    if asked is None or p is None or asked.user_id != user.id or p.user_id != user.id:
+        return ""
+    await asyncio.to_thread(api, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": message_id, "reply_markup": {"inline_keyboard": []}})
+    await add_task(db, user, p, asked.text, chat_id, api)
+    return p.name

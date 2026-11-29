@@ -292,6 +292,9 @@ async def handle_update(db: AsyncSession, upd: dict, api: Call = call) -> None:
         await send(chat_id, t["working"], None, api)  # may take minutes
     await asyncio.to_thread(api, "sendChatAction", {"chat_id": chat_id, "action": "typing"})
     answer = await assistant.handle(db, user, text, "telegram", chat=chat)
+    not_understood = chat.kind == "assistant" and answer.text == assistant.TEXT[await _lang(db, user, None)]["noClaude"]
+    if not_understood and await code_bridge.offer_forward(db, user, chat_id, answer.id, api):
+        return
     await send_answer(db, user, chat_id, chat, answer, api)
 
 
@@ -351,6 +354,8 @@ async def _callback(db: AsyncSession, q: dict, api: Call) -> None:
             await _switch(db, user, None if chat.kind == "assistant" else chat.id)
             note = t["now"].format(title=t["assistant"] if chat.kind == "assistant" else f"💬 {chat.title}")
             await send(chat_id, html.escape(note), None, api)
+    elif user is not None and parts[0] == "kf" and len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+        note = await code_bridge.forward(db, user, chat_id, q["message"]["message_id"], int(parts[1]), int(parts[2]), api)
     elif user is not None and parts[0] == "k":
         note = await code_bridge.on_callback(db, user, chat_id, parts, api)
     elif user is not None and parts[0] == "z" and len(parts) == 2 and parts[1].isdigit():
